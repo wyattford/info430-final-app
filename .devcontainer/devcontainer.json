@@ -1,6 +1,11 @@
 {
   "name": "INFO 430 final app",
   "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
+  "features": {
+    "ghcr.io/devcontainers/features/sshd:1": {
+      "version": "latest"
+    }
+  },
   "postCreateCommand": "npm install",
   "forwardPorts": [
     3000
