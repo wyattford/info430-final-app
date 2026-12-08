@@ -1,0 +1,106 @@
+-- ============================================================================================
+-- Migrations: every change to the app's own tables, oldest first. Run the whole file against
+-- a database and it applies only the migrations that database hasn't had yet.
+--
+--   psql -d airbnb -f scripts/postgres/migrations.sql
+--
+-- Try changes on a copy first (this works while the app is running):
+--   createdb airbnb_copy && pg_dump airbnb | psql -q -d airbnb_copy
+--   (pg_dump must be the same version as the server or newer. If it says "server version
+--   mismatch", use that version's copy, e.g. "$(brew --prefix postgresql@16)/bin/pg_dump".)
+--   psql -d airbnb_copy -f scripts/postgres/migrations.sql
+--   dropdb airbnb_copy                                    -- when you are done with the copy
+--
+-- How it works: schema_migrations records the id of each migration that has run. Each block
+-- below checks for its id, runs inside its own transaction, and records itself at the end.
+-- If any statement fails, psql stops and that migration is rolled back, so it can be fixed and
+-- the file run again.
+--
+-- Rules for adding a migration:
+--   * Add a new block at the END with the next number. Copy the template at the bottom.
+--   * Never edit or reorder a block that has already been run on a database someone uses;
+--     write a new migration that changes it instead.
+--   * The Airbnb data tables (listings, hosts, reviews, ...) come from schema.sql and load.sh,
+--     not from here.
+-- ============================================================================================
+\set ON_ERROR_STOP on
+\set QUIET on
+SET client_min_messages = warning;   -- hide "already exists, skipping" notices
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  id         text        PRIMARY KEY,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+
+
+-- --------------------------------------------------------------------------------------------
+-- 0001: users, their password hashes, and the stays they bookmark
+-- --------------------------------------------------------------------------------------------
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0001_users_credentials_bookmarks') AS pending \gset
+\if :pending
+\echo Applying 0001_users_credentials_bookmarks
+
+-- One row per person with an account. Nothing secret lives here, so it is safe to
+-- SELECT * and send to the page.
+CREATE TABLE users (
+  user_id       bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email         text        NOT NULL CHECK (email = btrim(email) AND email LIKE '_%@_%.__%'),
+  display_name  text        NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 80),
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  last_login_at timestamptz
+);
+-- Emails are unique without regard to case: Ana@UW.edu and ana@uw.edu are the same account.
+CREATE UNIQUE INDEX users_email_lower_key ON users (lower(email));
+
+-- Password hashes, in their own table so a query on users can never leak them by accident.
+-- One row per user; deleting the user deletes it.
+-- password_hash holds the whole encoded hash from the hashing library (for example
+-- '$argon2id$v=19$m=65536,t=3,p=4$<salt>$<hash>', or '$2b$12$...' for bcrypt). That string
+-- already contains the algorithm, its settings and the salt, so they need no columns of their own.
+-- Never store the password itself.
+CREATE TABLE user_credentials (
+  user_id               bigint      PRIMARY KEY REFERENCES users ON DELETE CASCADE,
+  password_hash         text        NOT NULL CHECK (password_hash LIKE '$%'),
+  password_updated_at   timestamptz NOT NULL DEFAULT now(),
+  failed_login_attempts integer     NOT NULL DEFAULT 0 CHECK (failed_login_attempts >= 0),
+  locked_until          timestamptz             -- set after too many failed attempts; NULL = not locked
+);
+
+-- Stays a user saved. A user can bookmark a listing once; deleting the user or the listing
+-- removes the bookmark.
+-- The constraint is named so load.sh can put it back after reloading the listings
+-- (dropping the listings table removes it).
+CREATE TABLE bookmarks (
+  user_id    bigint      NOT NULL REFERENCES users ON DELETE CASCADE,
+  listing_id bigint      NOT NULL,
+  note       text        CHECK (length(note) <= 500),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, listing_id),
+  CONSTRAINT bookmarks_listing_id_fkey FOREIGN KEY (listing_id) REFERENCES listings ON DELETE CASCADE
+);
+-- For "who bookmarked this stay?" and "most bookmarked stays". The primary key already covers
+-- "my bookmarks" (it starts with user_id).
+CREATE INDEX bookmarks_listing_id_idx ON bookmarks (listing_id);
+
+INSERT INTO schema_migrations (id) VALUES ('0001_users_credentials_bookmarks');
+\endif
+COMMIT;
+
+
+-- --------------------------------------------------------------------------------------------
+-- Template for the next migration: copy everything between the lines, uncomment it, and
+-- change NNNN_short_name in BOTH places.
+-- --------------------------------------------------------------------------------------------
+-- BEGIN;
+-- SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = 'NNNN_short_name') AS pending \gset
+-- \if :pending
+-- \echo Applying NNNN_short_name
+--
+-- ALTER TABLE ... ;
+--
+-- INSERT INTO schema_migrations (id) VALUES ('NNNN_short_name');
+-- \endif
+-- COMMIT;
+
+\echo Migrations are up to date.

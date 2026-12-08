@@ -4,6 +4,23 @@ require('dotenv').config();
 const green = s => `\x1b[32m${s}\x1b[0m`;
 const red = s => `\x1b[31m${s}\x1b[0m`;
 
+async function checkPostgres() {
+  const { Pool } = require('pg');
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 10000 });
+  try {
+    const db = await pool.query('SELECT current_database() AS name');
+    const tables = await pool.query(`
+      SELECT c.relname AS name, c.reltuples::bigint AS n
+      FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace
+      WHERE c.relkind = 'r' AND s.nspname = 'public' ORDER BY c.relname`);
+    console.log(green(`Connected to PostgreSQL database "${db.rows[0].name}".`));
+    if (tables.rows.length === 0) console.log(red('This database has no tables. Load it with scripts/postgres/load.sh.'));
+    tables.rows.forEach(t => console.log(`  ${t.name}: about ${t.n} rows`));
+  } finally {
+    await pool.end();
+  }
+}
+
 async function checkMongo() {
   const { MongoClient } = require('mongodb');
   const client = new MongoClient(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
@@ -59,7 +76,8 @@ async function checkSql() {
 
 (async () => {
   try {
-    if (process.env.MONGODB_URI) await checkMongo();
+    if (process.env.DATABASE_URL) await checkPostgres();
+    else if (process.env.MONGODB_URI) await checkMongo();
     else if (process.env.SQL_SERVER && process.env.SQL_PASSWORD) await checkSql();
     else {
       console.log(red('No connection settings found.'));

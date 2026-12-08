@@ -8,8 +8,12 @@ They are not computer science majors. They bring the idea; you write the code.
   No React, no build step, no frameworks the students would have to learn. Keep it simple enough to read.
 - Connection settings come from `.env` (see `.env.example`). Never put a password or connection string in code,
   and never print one. Never create or commit a `.env` file with real values in it.
-- If `MONGODB_URI` is set, use the `mongodb` driver and the database named in `MONGODB_DB`.
-  Otherwise use `mssql` with the `SQL_*` settings.
+- This team's app uses PostgreSQL: the `pg` driver with `DATABASE_URL`, on the `airbnb` database built by
+  `scripts/postgres/` (schema in `scripts/postgres/schema.sql`). Pass values as `$1, $2, ...` parameters.
+  The MongoDB (`MONGODB_URI`) and SQL Server (`SQL_*`) settings are not used by `server.js`.
+- Every change to the app's own tables (users, user_credentials, bookmarks, and any new ones) is a new
+  numbered block at the end of `scripts/postgres/migrations.sql`, using the template there. Never edit a
+  migration that has already run; never change tables by hand. Test on a copy of the database first.
 - The browser never talks to the database. The page calls routes like `GET /api/...` and `POST /api/...`,
   and the server runs the query and returns JSON.
 - Always pass user input as query parameters (SQL Server: `request.input(...)`; MongoDB: values in the filter

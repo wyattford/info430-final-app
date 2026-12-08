@@ -1,72 +1,55 @@
-// The server: serves the page in public/ and answers /api/... requests by querying MongoDB.
+// The server: serves the page in public/ and answers /api/... requests by querying PostgreSQL.
 // The browser never talks to the database directly.
+// The database is the airbnb listings converted to tables (see scripts/postgres/schema.sql).
 require('dotenv').config();
 const express = require('express');
-const { MongoClient } = require('mongodb');
+const { Pool } = require('pg');
 
 const app = express();
 app.use(express.json());
 app.use(express.static('public'));
 
-const client = new MongoClient(process.env.MONGODB_URI);
-let listings; // the sample_airbnb.listingsAndReviews collection, set once we connect
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 
-// Turn user text into a safe, case-insensitive "contains" pattern.
-// Escaping stops characters like . * ( from being treated as regex commands.
+// Turn user text into a LIKE pattern that means "contains this text".
+// Escaping stops % and _ in the search from acting as wildcards.
 function containsPattern(text) {
-  const escaped = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(escaped, 'i');
+  return '%' + text.replace(/[\\%_]/g, '\\$&') + '%';
 }
 
 // GET /api/listings?q=Porto
 // Finds listings whose city (market), neighborhood (suburb or government_area) or country
-// contains the search text. Returns the 24 most-reviewed matches.
+// contains the search text, ignoring case. Returns the 24 most-reviewed matches and the total.
 app.get('/api/listings', async (req, res) => {
   const q = String(req.query.q || '').trim().slice(0, 100);
   if (!q) return res.json({ query: q, total: 0, listings: [] });
 
-  const pattern = containsPattern(q);
-  const filter = {
-    $or: [
-      { 'address.market': pattern },
-      { 'address.suburb': pattern },
-      { 'address.government_area': pattern },
-      { 'address.country': pattern }
-    ]
-  };
+  // $1 is filled in by the database driver, never pasted into the SQL text.
+  const where = `
+    WHERE market ILIKE $1 OR suburb ILIKE $1 OR government_area ILIKE $1 OR country ILIKE $1`;
+  const params = [containsPattern(q)];
 
   try {
-    const [total, docs] = await Promise.all([
-      listings.countDocuments(filter),
-      listings.aggregate([
-        { $match: filter },
-        { $sort: { number_of_reviews: -1, _id: 1 } },
-        { $limit: 24 },
-        {
-          $project: {
-            name: 1,
-            listing_url: 1,
-            room_type: 1,
-            photo: '$images.picture_url',
-            // price is stored as Decimal128; convert it to a normal number for the page
-            price: { $toDouble: '$price' },
-            rating: '$review_scores.review_scores_rating', // 0-100, missing on new listings
-            reviews: '$number_of_reviews',
-            city: '$address.market',
-            // use suburb when it has text, otherwise government_area (always filled in)
-            neighborhood: {
-              $cond: [
-                { $gt: [{ $strLenCP: { $ifNull: ['$address.suburb', ''] } }, 0] },
-                '$address.suburb',
-                '$address.government_area'
-              ]
-            },
-            country_code: '$address.country_code'
-          }
-        }
-      ]).toArray()
+    const [count, rows] = await Promise.all([
+      pool.query(`SELECT count(*)::int AS total FROM listings ${where}`, params),
+      pool.query(`
+        SELECT listing_id::text               AS "_id",
+               name,
+               listing_url,
+               room_type,
+               picture_url                    AS photo,
+               price::float8                  AS price,   -- numeric comes back as text unless converted
+               review_scores_rating           AS rating,  -- 0-100, NULL on listings with no scores
+               number_of_reviews              AS reviews,
+               market                         AS city,
+               COALESCE(suburb, government_area) AS neighborhood,
+               country_code
+        FROM listings
+        ${where}
+        ORDER BY number_of_reviews DESC, listing_id
+        LIMIT 24`, params)
     ]);
-    res.json({ query: q, total, listings: docs });
+    res.json({ query: q, total: count.rows[0].total, listings: rows.rows });
   } catch (err) {
     console.error('Search failed:', err.message);
     res.status(500).json({ error: 'Search failed. Check the server terminal for details.' });
@@ -75,8 +58,7 @@ app.get('/api/listings', async (req, res) => {
 
 const PORT = process.env.PORT || 3000;
 
-client.connect().then(() => {
-  listings = client.db(process.env.MONGODB_DB).collection('listingsAndReviews');
+pool.query('SELECT 1').then(() => {
   app.listen(PORT, () => {
     const link = process.env.CODESPACE_NAME
       ? `https://${process.env.CODESPACE_NAME}-${PORT}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`
@@ -84,6 +66,6 @@ client.connect().then(() => {
     console.log(`App is running. Open it here: ${link}`);
   });
 }).catch(err => {
-  console.error('Could not connect to MongoDB:', err.message);
+  console.error('Could not connect to PostgreSQL:', err.message);
   process.exit(1);
 });
