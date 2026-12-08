@@ -1,15 +1,27 @@
 // The server: serves the page in public/ and answers /api/... requests by querying PostgreSQL.
 // The browser never talks to the database directly.
-// The database is the airbnb listings converted to tables (see scripts/postgres/schema.sql).
+// The database is the airbnb listings converted to tables (see scripts/postgres/schema.sql),
+// plus the app's own tables (see scripts/postgres/migrations.sql).
 require('dotenv').config();
 const express = require('express');
-const { Pool } = require('pg');
+const { pool } = require('./db');
+const auth = require('./auth');
+const accountRoutes = require('./routes/account');
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '10kb' }));
 app.use(express.static('public'));
 
-const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// Requests that change something must send JSON. A form on another website can't send JSON
+// to us, so together with the SameSite cookie this blocks cross-site requests made in a user's name.
+app.use('/api', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) || req.is('application/json')) return next();
+  res.status(415).json({ error: 'Send the request body as JSON (Content-Type: application/json).' });
+});
+
+// Every /api request: if the browser has a valid session cookie, req.user is the signed-in user.
+app.use('/api', auth.loadSession);
+app.use('/api', accountRoutes);
 
 // Turn user text into a LIKE pattern that means "contains this text".
 // Escaping stops % and _ in the search from acting as wildcards.
@@ -56,9 +68,25 @@ app.get('/api/listings', async (req, res) => {
   }
 });
 
+// Unknown /api routes get JSON, not Express's HTML page.
+app.use('/api', (req, res) => res.status(404).json({ error: 'No such API route.' }));
+
+// One place for unexpected errors: log the details here, send the browser a plain message.
+app.use((err, req, res, next) => {
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'The request body is not valid JSON.' });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'The request body is too large.' });
+  console.error(`${req.method} ${req.originalUrl} failed:`, err);
+  res.status(500).json({ error: 'Something went wrong. Check the server terminal for details.' });
+});
+
 const PORT = process.env.PORT || 3000;
 
 pool.query('SELECT 1').then(() => {
+  // Clear out expired sessions now and every hour.
+  const cleanUp = () => auth.deleteExpiredSessions().catch(err => console.error('Session clean-up failed:', err.message));
+  cleanUp();
+  setInterval(cleanUp, 60 * 60 * 1000).unref();
+
   app.listen(PORT, () => {
     const link = process.env.CODESPACE_NAME
       ? `https://${process.env.CODESPACE_NAME}-${PORT}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}`

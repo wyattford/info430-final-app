@@ -89,6 +89,36 @@ COMMIT;
 
 
 -- --------------------------------------------------------------------------------------------
+-- 0002: login sessions
+-- --------------------------------------------------------------------------------------------
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0002_sessions') AS pending \gset
+\if :pending
+\echo Applying 0002_sessions
+
+-- One row per signed-in browser. The browser holds a random token in an HttpOnly cookie; this
+-- table stores only the SHA-256 hash of that token, so someone who reads the database still
+-- can't sign in as anyone. Deleting the user signs them out everywhere.
+CREATE TABLE sessions (
+  token_hash   bytea       PRIMARY KEY CHECK (length(token_hash) = 32),
+  user_id      bigint      NOT NULL REFERENCES users ON DELETE CASCADE,
+  created_at   timestamptz NOT NULL DEFAULT now(),
+  last_seen_at timestamptz NOT NULL DEFAULT now(),
+  expires_at   timestamptz NOT NULL,
+  user_agent   text        CHECK (length(user_agent) <= 300),
+  CHECK (expires_at > created_at)
+);
+-- For "sign out everywhere" and listing a user's sessions.
+CREATE INDEX sessions_user_id_idx ON sessions (user_id);
+-- For clearing out expired sessions.
+CREATE INDEX sessions_expires_at_idx ON sessions (expires_at);
+
+INSERT INTO schema_migrations (id) VALUES ('0002_sessions');
+\endif
+COMMIT;
+
+
+-- --------------------------------------------------------------------------------------------
 -- Template for the next migration: copy everything between the lines, uncomment it, and
 -- change NNNN_short_name in BOTH places.
 -- --------------------------------------------------------------------------------------------

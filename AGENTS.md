@@ -14,6 +14,10 @@ They are not computer science majors. They bring the idea; you write the code.
 - Every change to the app's own tables (users, user_credentials, bookmarks, and any new ones) is a new
   numbered block at the end of `scripts/postgres/migrations.sql`, using the template there. Never edit a
   migration that has already run; never change tables by hand. Test on a copy of the database first.
+- Accounts and sign-in live in `auth.js` (passwords, sessions, cookie) and `routes/account.js` (endpoints);
+  queries use the shared pool in `db.js`. For a route that needs a signed-in user, add `auth.requireUser`
+  and use `req.user.user_id`; never trust a user id sent by the browser. Never return `password_hash`,
+  session tokens or `token_hash` in a response.
 - The browser never talks to the database. The page calls routes like `GET /api/...` and `POST /api/...`,
   and the server runs the query and returns JSON.
 - Always pass user input as query parameters (SQL Server: `request.input(...)`; MongoDB: values in the filter
