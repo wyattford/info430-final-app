@@ -19,7 +19,7 @@ query and answers with JSON. The browser never talks to the database.
 | PATCH | [`/api/me`](#patch-apime) | yes | Change your name or email |
 | POST | [`/api/me/password`](#post-apimepassword) | yes | Change your password |
 | GET | [`/api/me/sessions`](#get-apimesessions) | yes | Where you're signed in |
-| DELETE | [`/api/me`](#delete-apime) | yes | Delete your account |
+| DELETE | [`/api/me`](#delete-apime) | yes | Close your account (nothing is deleted) |
 | GET | [`/api/me/bookmarks`](#get-apimebookmarks) | yes | Your saved stays |
 | PUT | [`/api/me/bookmarks/:listingId`](#put-apimebookmarkslistingid) | yes | Save a stay |
 | DELETE | [`/api/me/bookmarks/:listingId`](#delete-apimebookmarkslistingid) | yes | Remove a saved stay |
@@ -31,6 +31,10 @@ query and answers with JSON. The browser never talks to the database.
 | GET | [`/api/host/bookings`](#get-apihostbookings) | host | Bookings at your listings |
 | GET | [`/api/host/bookings/:id`](#get-apihostbookingsid) | host | One booking at your listings |
 | POST | [`/api/host/bookings/:id/cancel`](#post-apihostbookingsidcancel) | host | Cancel a guest's booking before check-in |
+| GET | [`/api/bookings/:id/messages`](#get-apibookingsidmessagesafter) | guest or host of the booking | A booking's message thread |
+| POST | [`/api/bookings/:id/messages`](#post-apibookingsidmessages) | guest or host of the booking | Send a message |
+| POST | [`/api/bookings/:id/messages/read`](#post-apibookingsidmessagesread) | guest or host of the booking | Mark the other side's messages read |
+| GET | [`/api/me/messages`](#get-apimemessages) | yes | Your inbox: all your threads |
 
 ## Rules for every request
 
@@ -49,7 +53,7 @@ query and answers with JSON. The browser never talks to the database.
   | 401 | Not signed in, or a wrong password |
   | 403 | Signed in but not allowed: a host endpoint without a host account, or booking your own listing |
   | 404 | No such listing, bookmark, booking or route |
-  | 409 | A conflict: those dates are already booked, that email already has an account, or the booking can't be cancelled |
+  | 409 | A conflict: those dates are already booked, that email already has an account, the booking can't be cancelled, or the conversation is closed |
   | 415 | Body not sent as JSON |
   | 423 | Account locked after 5 failed sign-ins (for 15 minutes) |
   | 500 | Server or database error; details are in the server terminal |
@@ -57,6 +61,9 @@ query and answers with JSON. The browser never talks to the database.
 - **Ids are strings.** `user_id`, `_id` and other ids are big numbers in the database, so they come back
   as strings (`"4069429"`). Prices and scores are plain numbers. Prices are in the listing's local
   currency (USD in the US, EUR in Porto, and so on); there is no currency field.
+- **Nothing is ever deleted.** Accounts, bookings and messages stay in the database for good (it
+  refuses to delete them). Closing an account marks it closed; cancelling a booking marks it
+  cancelled. The only things that really go away are sign-in sessions and bookmarks you remove.
 - **Dates** are ISO strings in UTC, like `"2026-12-10T18:03:45.035Z"`. Booking and availability
   dates are plain days instead, `"2027-01-10"`, both when you send them and when they come back.
 
@@ -359,10 +366,18 @@ Where you're signed in, most recently used first.
 
 ### DELETE /api/me
 
-Deletes the account, with its password, sessions and bookmarks. Cannot be undone.
+Closes the account. Nothing is deleted:
 
-Send: `{ "password": "..." }`. Returns `{ "ok": true }` and clears the cookie. Errors: `401` wrong
-password.
+- the account is marked closed: it can't sign in any more, and is signed out everywhere;
+- its upcoming bookings (check-in after today) are cancelled, with `"cancelled_by": "guest"`;
+- its past bookings and all its messages stay, and the hosts it talked to can still read those
+  threads, but no one can send in them any more;
+- its email is free again, so someone can register a new account with it;
+- a host account's link to its host is free again, so the team can link a new account to that host
+  (which then sees the host's bookings and threads).
+
+Send: `{ "password": "..." }`. Returns `{ "ok": true, "bookings_cancelled": 1 }` and clears the
+cookie. Errors: `401` wrong password. Closing can't be undone through the API.
 
 ---
 
@@ -658,3 +673,100 @@ to book again.
 
 Errors: `404` no booking with that id at your listings, `409` already cancelled, or check-in is
 today or past.
+
+---
+
+## Messages
+
+Each booking has one message thread, between its guest and the host of its listing. Who you are
+in a thread comes only from your session: you are its **guest** if the booking is yours, its
+**host** if the listing is yours. Anyone else gets `404` "No booking with that id for you.", the
+same as a missing booking.
+
+**A thread is open** (`can_send: true`) while its booking is confirmed, it is at most **30 days
+after check-out**, and the guest's account is open. Otherwise it is closed: both sides can still
+read it, nobody can send. Both the guest and the host can write first.
+
+Messages can't be edited or deleted (the database refuses). There is no live push: to pick up new
+messages, the page asks again every few seconds with `?after=` the last message id it has.
+
+### GET /api/bookings/:id/messages?after=
+
+The thread, oldest first. `after` is optional: only messages with a higher id come back.
+
+```json
+{
+  "booking_id": "63",
+  "your_role": "guest",
+  "can_send": true,
+  "status": "confirmed",
+  "check_in": "2027-04-01",
+  "check_out": "2027-04-04",
+  "open_until": "2027-05-04",
+  "guest_account_closed": false,
+  "with_name": "Eva&Jacques",
+  "listing": { "_id": "17742384", "name": "2295 - AB Aragó Apartment2-D - Sleek Apartment with a Communal Terrace in Eixample", "photo": "https://a0.muscache.com/im/pictures/41c29556-c9c5-4843-ac90-12ba5131f0b7.jpg?aki_policy=large", "room_type": "Entire home/apt", "city": "Barcelona", "neighborhood": "La Nova Esquerra de l'Eixample", "country_code": "ES" },
+  "messages": [
+    { "_id": "3", "sender_role": "guest", "mine": true, "body": "Hi! What time is check-in?", "created_at": "2026-12-10T19:24:02.871Z", "read_at": "2026-12-10T19:24:03.120Z" },
+    { "_id": "4", "sender_role": "host", "mine": false, "body": "Any time after 3pm.", "created_at": "2026-12-10T19:24:02.903Z", "read_at": null }
+  ]
+}
+```
+
+- `with_name` is the other side: the host's name from the Airbnb data when you are the guest, the
+  guest's display name when you are the host. Hosts never see a guest's email.
+- `mine` is `true` for messages you sent. `read_at` is when the other side read it (`null` = not yet).
+- `open_until` is the last day messages can be sent (check-out + 30 days), if the booking stays
+  confirmed.
+
+Errors: `400` bad booking id or `after`, `401` not signed in, `404` not your booking.
+
+### POST /api/bookings/:id/messages
+
+Send: `{ "body": "Hi! What time is check-in?" }`. Spaces at the start and end are trimmed; the rest
+must be 1 to 2000 characters.
+
+Returns `201`:
+
+```json
+{ "message": { "_id": "3", "sender_role": "guest", "mine": true, "body": "Hi! What time is check-in?", "created_at": "2026-12-10T19:24:02.871Z", "read_at": null } }
+```
+
+The check (you are in this booking, and its thread is open) and the save are one SQL statement.
+
+Errors:
+- `400` "Write a message first." or "A message can be at most 2000 characters."
+- `404` not your booking.
+- `409` "This conversation is closed: this booking was cancelled." (or "...: it has been more than
+  30 days since check-out." or "...: the guest closed their account.")
+
+### POST /api/bookings/:id/messages/read
+
+Marks every unread message from the other side as read. Send `{}`. Works on closed threads too.
+Returns `{ "ok": true, "marked_read": 1 }`. Errors: `404` not your booking.
+
+### GET /api/me/messages
+
+Your inbox: every thread with at least one message, whether you are its guest or its host,
+newest activity first. `unread` counts the other side's messages you haven't marked read.
+
+```json
+{
+  "total": 2,
+  "unread": 1,
+  "threads": [
+    {
+      "booking_id": "63",
+      "your_role": "guest",
+      "can_send": true,
+      "status": "confirmed",
+      "check_in": "2027-04-01",
+      "check_out": "2027-04-04",
+      "with_name": "Eva&Jacques",
+      "listing": { "_id": "17742384", "...": "..." },
+      "last_message": { "_id": "4", "sender_role": "host", "mine": false, "body": "Any time after 3pm.", "created_at": "2026-12-10T19:24:02.903Z" },
+      "unread": 1
+    }
+  ]
+}
+```

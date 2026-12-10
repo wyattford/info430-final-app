@@ -200,6 +200,79 @@ COMMIT;
 
 
 -- --------------------------------------------------------------------------------------------
+-- 0005: messages between a guest and a host, and nothing is ever deleted
+-- --------------------------------------------------------------------------------------------
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0005_messages_keep_everything') AS pending \gset
+\if :pending
+\echo Applying 0005_messages_keep_everything
+
+-- Rule from here on: accounts, bookings and messages are never deleted. Closing an account marks
+-- it closed (deleted_at) and cancels its upcoming bookings; everything stays for the record.
+--
+-- A closed account can't sign in, and its email and host link are free for a new account, so
+-- both are unique only among open accounts. (The new indexes keep the old names, so the API's
+-- "email already used" check still recognises them.)
+ALTER TABLE users ADD COLUMN deleted_at timestamptz;
+DROP INDEX users_email_lower_key;
+CREATE UNIQUE INDEX users_email_lower_key ON users (lower(email)) WHERE deleted_at IS NULL;
+ALTER TABLE users DROP CONSTRAINT users_host_id_key;
+CREATE UNIQUE INDEX users_host_id_key ON users (host_id) WHERE deleted_at IS NULL;
+
+-- Bookings no longer go away with their user.
+ALTER TABLE bookings DROP CONSTRAINT bookings_user_id_fkey,
+  ADD CONSTRAINT bookings_user_id_fkey FOREIGN KEY (user_id) REFERENCES users;
+
+-- One thread per booking, between its guest (bookings.user_id) and the host of its listing.
+-- sender_role says who wrote each message; the API works it out from the session, never from
+-- the browser. Messages can't be edited: only read_at changes, once, when the other side reads it.
+CREATE TABLE messages (
+  message_id  bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  booking_id  bigint      NOT NULL REFERENCES bookings,
+  sender_role text        NOT NULL CHECK (sender_role IN ('guest', 'host')),
+  body        text        NOT NULL CHECK (length(btrim(body)) BETWEEN 1 AND 2000),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  read_at     timestamptz,                       -- NULL = the other side hasn't read it yet
+  CHECK (read_at IS NULL OR read_at >= created_at)
+);
+-- For a thread in order, and for "messages after this one".
+CREATE INDEX messages_booking_id_idx ON messages (booking_id, message_id);
+
+-- The database refuses to delete (or empty) these tables, whatever code or person asks.
+CREATE FUNCTION forbid_delete() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  RAISE EXCEPTION 'Rows in % are never deleted: close the account or cancel the booking instead.', TG_TABLE_NAME
+    USING ERRCODE = 'restrict_violation';
+END
+$fn$;
+CREATE TRIGGER users_never_delete    BEFORE DELETE ON users    FOR EACH ROW EXECUTE FUNCTION forbid_delete();
+CREATE TRIGGER bookings_never_delete BEFORE DELETE ON bookings FOR EACH ROW EXECUTE FUNCTION forbid_delete();
+CREATE TRIGGER messages_never_delete BEFORE DELETE ON messages FOR EACH ROW EXECUTE FUNCTION forbid_delete();
+CREATE TRIGGER users_never_truncate    BEFORE TRUNCATE ON users    FOR EACH STATEMENT EXECUTE FUNCTION forbid_delete();
+CREATE TRIGGER bookings_never_truncate BEFORE TRUNCATE ON bookings FOR EACH STATEMENT EXECUTE FUNCTION forbid_delete();
+CREATE TRIGGER messages_never_truncate BEFORE TRUNCATE ON messages FOR EACH STATEMENT EXECUTE FUNCTION forbid_delete();
+
+-- Messages can't be edited; read_at can only go from NULL to a time.
+CREATE FUNCTION messages_only_mark_read() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF (NEW.message_id, NEW.booking_id, NEW.sender_role, NEW.body, NEW.created_at)
+     IS DISTINCT FROM (OLD.message_id, OLD.booking_id, OLD.sender_role, OLD.body, OLD.created_at)
+     OR (OLD.read_at IS NOT NULL AND NEW.read_at IS DISTINCT FROM OLD.read_at) THEN
+    RAISE EXCEPTION 'Messages can''t be edited; only read_at can be set, once.'
+      USING ERRCODE = 'restrict_violation';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+CREATE TRIGGER messages_only_mark_read BEFORE UPDATE ON messages
+  FOR EACH ROW EXECUTE FUNCTION messages_only_mark_read();
+
+INSERT INTO schema_migrations (id) VALUES ('0005_messages_keep_everything');
+\endif
+COMMIT;
+
+
+-- --------------------------------------------------------------------------------------------
 -- Template for the next migration: copy everything between the lines, uncomment it, and
 -- change NNNN_short_name in BOTH places.
 -- --------------------------------------------------------------------------------------------

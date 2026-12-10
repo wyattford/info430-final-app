@@ -11,6 +11,7 @@ const listingRoutes = require('./routes/listings');
 const bookmarkRoutes = require('./routes/bookmarks');
 const bookingRoutes = require('./routes/bookings');
 const hostRoutes = require('./routes/host');
+const messageRoutes = require('./routes/messages');
 
 const app = express();
 app.use(express.json({ limit: '10kb' }));
@@ -30,6 +31,7 @@ app.use('/api', listingRoutes);
 app.use('/api', bookmarkRoutes);
 app.use('/api', bookingRoutes);
 app.use('/api', hostRoutes);
+app.use('/api', messageRoutes);
 
 // Unknown /api routes get JSON, not Express's HTML page.
 app.use('/api', (req, res) => res.status(404).json({ error: 'No such API route.' }));

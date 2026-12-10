@@ -1,4 +1,5 @@
-// Account endpoints: register, sign in and out, view and change your account, delete it.
+// Account endpoints: register, sign in and out, view and change your account, close it.
+// Accounts are never deleted (migration 0005): closing one marks it closed and keeps its history.
 // Every response is JSON. Errors look like { "error": "..." }.
 // Nothing here ever sends a password hash or a session token in a response body.
 const express = require('express');
@@ -77,7 +78,7 @@ router.post('/auth/login', wrap(async (req, res) => {
   const { rows: [account] } = await pool.query(
     `SELECT u.user_id, c.password_hash, c.locked_until
      FROM users u JOIN user_credentials c USING (user_id)
-     WHERE lower(u.email) = lower($1)`,
+     WHERE lower(u.email) = lower($1) AND u.deleted_at IS NULL`,   // closed accounts can't sign in
     [email]
   );
   if (!account) {
@@ -204,14 +205,25 @@ router.get('/me/sessions', auth.requireUser, wrap(async (req, res) => {
 }));
 
 // DELETE /api/me  { password }
-// Deletes the account; its password, sessions and bookmarks go with it (ON DELETE CASCADE).
+// Closes the account. Nothing is deleted: the account is marked closed (it can't sign in, and its
+// email can be used for a new account), its upcoming bookings are cancelled (cancelled_by 'guest'),
+// and it is signed out everywhere. Past bookings and messages stay as they were.
 router.delete('/me', auth.requireUser, wrap(async (req, res) => {
   if (!(await checkCurrentPassword(req.user.user_id, req.body.password))) {
     return res.status(401).json({ error: 'Password is incorrect.' });
   }
-  await pool.query('DELETE FROM users WHERE user_id = $1', [req.user.user_id]);
+  const cancelled = await transaction(async db => {
+    await db.query('UPDATE users SET deleted_at = now() WHERE user_id = $1', [req.user.user_id]);
+    const { rowCount } = await db.query(
+      `UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'guest'
+       WHERE user_id = $1 AND status = 'confirmed' AND check_in > CURRENT_DATE`,
+      [req.user.user_id]
+    );
+    await db.query('DELETE FROM sessions WHERE user_id = $1', [req.user.user_id]);
+    return rowCount;
+  });
   auth.clearSessionCookie(req, res);
-  res.json({ ok: true });
+  res.json({ ok: true, bookings_cancelled: cancelled });
 }));
 
 // Turn bad input into a 400 with its message; let anything else reach the main error handler.

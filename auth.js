@@ -86,7 +86,7 @@ async function loadSession(req, res, next) {
       `SELECT u.user_id, u.email, u.display_name, u.created_at, u.last_login_at,
               u.host_id, (u.host_id IS NOT NULL) AS is_host, s.last_seen_at
        FROM sessions s JOIN users u USING (user_id)
-       WHERE s.token_hash = $1 AND s.expires_at > now()`,
+       WHERE s.token_hash = $1 AND s.expires_at > now() AND u.deleted_at IS NULL`,
       [tokenHash]
     );
     if (rows.length === 0) {
