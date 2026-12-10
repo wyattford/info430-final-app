@@ -1,0 +1,300 @@
+# API reference
+
+Every endpoint the server offers. The page in `public/` calls these with `fetch`; the server runs the
+query and answers with JSON. The browser never talks to the database.
+
+**Keep this file up to date:** when a route is added or changed, change it here in the same commit.
+
+| Method | Path | Sign-in | What it does |
+|---|---|---|---|
+| GET | [`/api/listings?q=`](#get-apilistingsqtext) | no | Search listings by city, neighborhood or country |
+| GET | [`/api/listings/:id`](#get-apilistingsid) | no | Everything about one listing (for the stay page) |
+| POST | [`/api/auth/register`](#post-apiauthregister) | no | Create an account and sign in |
+| POST | [`/api/auth/login`](#post-apiauthlogin) | no | Sign in |
+| POST | [`/api/auth/logout`](#post-apiauthlogout) | no | Sign out of this browser |
+| POST | [`/api/auth/logout-all`](#post-apiauthlogout-all) | yes | Sign out everywhere |
+| GET | [`/api/me`](#get-apime) | yes | Your account |
+| PATCH | [`/api/me`](#patch-apime) | yes | Change your name or email |
+| POST | [`/api/me/password`](#post-apimepassword) | yes | Change your password |
+| GET | [`/api/me/sessions`](#get-apimesessions) | yes | Where you're signed in |
+| DELETE | [`/api/me`](#delete-apime) | yes | Delete your account |
+| GET | [`/api/me/bookmarks`](#get-apimebookmarks) | yes | Your saved stays |
+| PUT | [`/api/me/bookmarks/:listingId`](#put-apimebookmarkslistingid) | yes | Save a stay |
+| DELETE | [`/api/me/bookmarks/:listingId`](#delete-apimebookmarkslistingid) | yes | Remove a saved stay |
+
+## Rules for every request
+
+- **Signing in uses a cookie.** Register or log in, and the server sets an `sid` cookie holding a random
+  session token. The browser sends it back by itself on every request to the same site, so the page
+  never handles the token (and can't: the cookie is HttpOnly). A session ends after 7 days without use.
+- **Changes must be sent as JSON.** POST, PUT, PATCH and DELETE requests need the header
+  `Content-Type: application/json`, even with nothing to send (then send `{}`). Without it the server
+  answers `415`. This, together with the cookie's SameSite setting, stops other websites from making
+  requests in a user's name.
+- **Errors** always look like `{ "error": "A sentence you can show the user." }`, with these status codes:
+
+  | Code | Meaning |
+  |---|---|
+  | 400 | Bad input (the message says what's wrong) |
+  | 401 | Not signed in, or a wrong password |
+  | 404 | No such listing, bookmark or route |
+  | 409 | That email already has an account |
+  | 415 | Body not sent as JSON |
+  | 423 | Account locked after 5 failed sign-ins (for 15 minutes) |
+  | 500 | Server or database error; details are in the server terminal |
+
+- **Ids are strings.** `user_id`, `_id` and other ids are big numbers in the database, so they come back
+  as strings (`"4069429"`). Prices and scores are plain numbers. Prices are in the listing's local
+  currency (USD in the US, EUR in Porto, and so on); there is no currency field.
+- **Dates** are ISO strings in UTC, like `"2026-12-10T18:03:45.035Z"`.
+
+A sign-in call from the page looks like this:
+
+```js
+const res = await fetch('/api/auth/login', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ email, password })
+});
+const data = await res.json();
+if (!res.ok) showError(data.error);
+```
+
+---
+
+## Listings
+
+### GET /api/listings?q=text
+
+Searches for listings whose city (`market`), neighborhood (`suburb` or `government_area`) or country
+contains the text, ignoring case. Returns the total number of matches and the 24 with the most reviews.
+An empty `q` returns no results. Only the first 100 characters of `q` are used.
+
+```json
+{
+  "query": "Oahu",
+  "total": 253,
+  "listings": [
+    {
+      "_id": "4069429",
+      "name": "#Private Studio - Waikiki Dream",
+      "listing_url": "https://www.airbnb.com/rooms/4069429",
+      "room_type": "Entire home/apt",
+      "photo": "https://a0.muscache.com/im/pictures/...jpg",
+      "price": 124,
+      "rating": 95,
+      "reviews": 533,
+      "city": "Oahu",
+      "neighborhood": "Honolulu",
+      "country_code": "US"
+    }
+  ]
+}
+```
+
+`rating` is 0 to 100, or `null` for a listing with no scored reviews.
+
+### GET /api/listings/:id
+
+Everything the stay page needs about one listing. No sign-in needed.
+
+```json
+{
+  "listing": {
+    "_id": "4069429",
+    "name": "#Private Studio - Waikiki Dream",
+    "listing_url": "https://www.airbnb.com/rooms/4069429",
+    "photo": "https://a0.muscache.com/im/pictures/...jpg",
+    "summary": "...", "space": "...", "description": "...", "neighborhood_overview": "...",
+    "notes": "...", "transit": "...", "access": "...", "interaction": "...", "house_rules": "...",
+    "property_type": "Condominium", "room_type": "Entire home/apt", "bed_type": "Real Bed",
+    "cancellation_policy": "moderate",
+    "accommodates": 2, "bedrooms": 0, "beds": 1, "bathrooms": 1,
+    "minimum_nights": 1, "maximum_nights": 1125,
+    "price": 124, "weekly_price": 789, "monthly_price": 2999,
+    "security_deposit": null, "cleaning_fee": null, "extra_people": 0, "guests_included": 1,
+    "street": "Honolulu, HI, United States", "neighborhood": "Honolulu", "city": "Oahu",
+    "country": "United States", "country_code": "US",
+    "latitude": 21.28741, "longitude": -157.83386, "is_location_exact": true,
+    "availability_30": 3, "availability_365": 260,
+    "reviews_count": 533,
+    "rating": 95,
+    "score_accuracy": 10, "score_cleanliness": 10, "score_checkin": 10,
+    "score_communication": 10, "score_location": 10, "score_value": 10,
+    "first_review": "2014-09-26T07:00:00.000Z", "last_review": "2019-02-25T08:00:00.000Z",
+    "last_scraped": "2019-03-06T08:00:00.000Z",
+    "host": {
+      "host_id": "21105755", "name": "Dana", "url": "https://www.airbnb.com/users/show/21105755",
+      "location": "Honolulu, Hawaii, United States", "about": "Love Hawaii!! ...",
+      "response_time": "within an hour", "response_rate": 100,
+      "is_superhost": true, "identity_verified": false,
+      "listings_count": 1, "picture": "https://a0.muscache.com/im/users/21105755/...jpg"
+    },
+    "amenities": ["24-hour check-in", "Air conditioning", "Cable TV", "..."],
+    "latest_reviews": [
+      { "_id": "417029541", "date": "2019-02-25T08:00:00.000Z", "reviewer": "Lisa", "comments": "Dana's place is perfectly situated..." }
+    ],
+    "bookmarked": null
+  }
+}
+```
+
+- The text fields (`summary`, `space`, and the rest) and many numbers can be `null` when the host
+  left them empty.
+- `rating` is 0 to 100; the other `score_` fields are 0 to 10. All are `null` with no scored reviews.
+- `amenities` are sorted A to Z. `latest_reviews` holds the 10 newest reviews; `reviews_count` is the
+  total.
+- `bookmarked` is `true` or `false` when you're signed in, and `null` when you're not.
+
+Errors: `400` if the id isn't a number, `404` if there is no listing with that id.
+
+---
+
+## Accounts
+
+A `user` in any response has these fields, and nothing else (never a password or session token):
+
+```json
+{
+  "user_id": "7",
+  "email": "ana@uw.edu",
+  "display_name": "Ana",
+  "created_at": "2026-12-10T18:03:35.248Z",
+  "last_login_at": "2026-12-10T18:03:35.248Z"
+}
+```
+
+### POST /api/auth/register
+
+Creates an account and signs the user in (sets the cookie).
+
+Send: `{ "email": "ana@uw.edu", "display_name": "Ana", "password": "at least 8 characters" }`
+
+- `email`: a valid address, at most 254 characters. Emails ignore case: `Ana@UW.edu` and `ana@uw.edu`
+  are the same account.
+- `display_name`: 1 to 80 characters.
+- `password`: 8 to 128 characters.
+
+Returns `201` with `{ "user": { ... } }`. Errors: `400` bad input, `409` email already used.
+
+### POST /api/auth/login
+
+Send: `{ "email": "ana@uw.edu", "password": "..." }`
+
+Returns `{ "user": { ... } }` and sets the cookie. Errors: `401` "Email or password is incorrect."
+(the same message whether the email exists or not), `423` after 5 wrong passwords in a row, for
+15 minutes.
+
+### POST /api/auth/logout
+
+Ends this browser's session and clears the cookie. Fine to call when not signed in.
+Send `{}`. Returns `{ "ok": true }`.
+
+### POST /api/auth/logout-all
+
+Ends every session for this user, on every device, including this one.
+Send `{}`. Returns `{ "ok": true, "sessions_ended": 3 }`.
+
+### GET /api/me
+
+Returns `{ "user": { ... } }` for whoever is signed in. `401` if nobody is. The page can call this
+when it loads to find out whether to show "Sign in" or the user's name.
+
+### PATCH /api/me
+
+Changes the display name, the email, or both. Leave out a field to keep it.
+
+Send: `{ "display_name": "Ana B." }` or `{ "email": "new@uw.edu" }` or both.
+
+Returns `{ "user": { ... } }` with the new values. Errors: `400` bad input or nothing to change,
+`409` email already used.
+
+### POST /api/me/password
+
+Send: `{ "current_password": "...", "new_password": "8 to 128 characters" }`
+
+Returns `{ "ok": true, "other_sessions_ended": 2 }`. Changing the password signs out every other
+device; this browser stays signed in. Errors: `400` new password too short or long, `401` current
+password wrong.
+
+### GET /api/me/sessions
+
+Where you're signed in, most recently used first.
+
+```json
+{
+  "sessions": [
+    {
+      "created_at": "2026-12-10T18:03:35.248Z",
+      "last_seen_at": "2026-12-10T18:03:35.248Z",
+      "expires_at": "2026-12-17T18:03:35.248Z",
+      "user_agent": "Mozilla/5.0 ...",
+      "current": true
+    }
+  ]
+}
+```
+
+`current` is `true` for the browser making the request.
+
+### DELETE /api/me
+
+Deletes the account, with its password, sessions and bookmarks. Cannot be undone.
+
+Send: `{ "password": "..." }`. Returns `{ "ok": true }` and clears the cookie. Errors: `401` wrong
+password.
+
+---
+
+## Bookmarks
+
+All three need a signed-in user, and only ever touch that user's own list.
+
+### GET /api/me/bookmarks
+
+Your saved stays, newest first. Each has the same fields as a search result, plus your note and when
+you saved it.
+
+```json
+{
+  "total": 1,
+  "bookmarks": [
+    {
+      "_id": "4069429",
+      "name": "#Private Studio - Waikiki Dream",
+      "listing_url": "https://www.airbnb.com/rooms/4069429",
+      "room_type": "Entire home/apt",
+      "photo": "https://a0.muscache.com/im/pictures/...jpg",
+      "price": 124,
+      "rating": 95,
+      "reviews": 533,
+      "city": "Oahu",
+      "neighborhood": "Honolulu",
+      "country_code": "US",
+      "note": "Waikiki trip",
+      "saved_at": "2026-12-10T18:03:45.035Z"
+    }
+  ]
+}
+```
+
+### PUT /api/me/bookmarks/:listingId
+
+Saves a stay. Send `{}`, or `{ "note": "Waikiki trip" }` to add a note (at most 500 characters).
+
+- Saving a stay that's already saved is fine; it is still saved once.
+- With a `note` in the body, it replaces the old note (`""` or `null` clears it). With no `note`,
+  an existing note is kept.
+
+Returns `201` when newly saved, `200` when it was already saved:
+
+```json
+{ "bookmark": { "_id": "4069429", "note": "Waikiki trip", "saved_at": "2026-12-10T18:03:45.035Z" } }
+```
+
+Errors: `400` id not a number or bad note, `404` no listing with that id.
+
+### DELETE /api/me/bookmarks/:listingId
+
+Removes a stay from your list. Send `{}`. Returns `{ "ok": true }`.
+Errors: `400` id not a number, `404` that stay isn't in your bookmarks.

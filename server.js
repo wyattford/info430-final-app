@@ -7,6 +7,7 @@ const express = require('express');
 const { pool } = require('./db');
 const auth = require('./auth');
 const accountRoutes = require('./routes/account');
+const bookmarkRoutes = require('./routes/bookmarks');
 
 const app = express();
 app.use(express.json({ limit: '10kb' }));
@@ -22,6 +23,7 @@ app.use('/api', (req, res, next) => {
 // Every /api request: if the browser has a valid session cookie, req.user is the signed-in user.
 app.use('/api', auth.loadSession);
 app.use('/api', accountRoutes);
+app.use('/api', bookmarkRoutes);
 
 // Turn user text into a LIKE pattern that means "contains this text".
 // Escaping stops % and _ in the search from acting as wildcards.
@@ -65,6 +67,88 @@ app.get('/api/listings', async (req, res) => {
   } catch (err) {
     console.error('Search failed:', err.message);
     res.status(500).json({ error: 'Search failed. Check the server terminal for details.' });
+  }
+});
+
+// GET /api/listings/:id
+// Everything the stay page needs about one listing: its details, its host, its amenities, its
+// 10 newest reviews, and (only if you are signed in) whether you have bookmarked it.
+// No sign-in needed. 400 if the id isn't a number, 404 if there is no such listing.
+app.get('/api/listings/:id', async (req, res) => {
+  const id = req.params.id;
+  if (!/^\d{1,18}$/.test(id)) return res.status(400).json({ error: 'Listing id must be a number.' });
+
+  try {
+    const [listing, amenities, reviews, bookmark] = await Promise.all([
+      pool.query(`
+        SELECT l.listing_id::text                    AS "_id",
+               l.name, l.listing_url, l.picture_url AS photo,
+               l.summary, l.space, l.description, l.neighborhood_overview, l.notes,
+               l.transit, l.access, l.interaction, l.house_rules,
+               l.property_type, l.room_type, l.bed_type, l.cancellation_policy,
+               l.accommodates, l.bedrooms, l.beds,
+               l.bathrooms::float8                   AS bathrooms,
+               l.minimum_nights, l.maximum_nights,
+               -- money is numeric in Postgres; ::float8 sends it as a number, not text
+               l.price::float8                       AS price,
+               l.weekly_price::float8                AS weekly_price,
+               l.monthly_price::float8               AS monthly_price,
+               l.security_deposit::float8            AS security_deposit,
+               l.cleaning_fee::float8                AS cleaning_fee,
+               l.extra_people::float8                AS extra_people,
+               l.guests_included,
+               l.street, COALESCE(l.suburb, l.government_area) AS neighborhood,
+               l.market AS city, l.country, l.country_code,
+               l.latitude, l.longitude, l.is_location_exact,
+               l.availability_30, l.availability_365,
+               l.number_of_reviews AS reviews_count,
+               l.review_scores_rating        AS rating,          -- 0-100
+               l.review_scores_accuracy      AS score_accuracy,  -- the rest are 0-10
+               l.review_scores_cleanliness   AS score_cleanliness,
+               l.review_scores_checkin       AS score_checkin,
+               l.review_scores_communication AS score_communication,
+               l.review_scores_location      AS score_location,
+               l.review_scores_value         AS score_value,
+               l.first_review, l.last_review, l.last_scraped,
+               json_build_object(
+                 'host_id', h.host_id::text, 'name', h.host_name, 'url', h.host_url,
+                 'location', h.host_location, 'about', h.host_about,
+                 'response_time', h.host_response_time, 'response_rate', h.host_response_rate,
+                 'is_superhost', h.host_is_superhost, 'identity_verified', h.host_identity_verified,
+                 'listings_count', h.host_listings_count, 'picture', h.host_picture_url
+               ) AS host
+        FROM listings l
+        JOIN hosts h USING (host_id)
+        WHERE l.listing_id = $1`, [id]),
+      pool.query(`
+        SELECT a.name
+        FROM listing_amenities la JOIN amenities a USING (amenity_id)
+        WHERE la.listing_id = $1
+        ORDER BY a.name`, [id]),
+      pool.query(`
+        SELECT r.review_id::text AS "_id", r.review_date AS date, rv.reviewer_name AS reviewer, r.comments
+        FROM reviews r JOIN reviewers rv USING (reviewer_id)
+        WHERE r.listing_id = $1
+        ORDER BY r.review_date DESC, r.review_id DESC
+        LIMIT 10`, [id]),
+      // Signed out: skip the query and report null. The user id comes from the session cookie.
+      req.user
+        ? pool.query('SELECT 1 FROM bookmarks WHERE user_id = $1 AND listing_id = $2', [req.user.user_id, id])
+        : null
+    ]);
+
+    if (listing.rowCount === 0) return res.status(404).json({ error: 'No listing with that id.' });
+    res.json({
+      listing: {
+        ...listing.rows[0],
+        amenities: amenities.rows.map(a => a.name),
+        latest_reviews: reviews.rows,
+        bookmarked: bookmark ? bookmark.rowCount > 0 : null
+      }
+    });
+  } catch (err) {
+    console.error('Listing lookup failed:', err.message);
+    res.status(500).json({ error: 'Could not load that listing. Check the server terminal for details.' });
   }
 });
 
