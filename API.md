@@ -7,7 +7,8 @@ query and answers with JSON. The browser never talks to the database.
 
 | Method | Path | Sign-in | What it does |
 |---|---|---|---|
-| GET | [`/api/listings?q=`](#get-apilistingsqtext) | no | Search listings by city, neighborhood or country |
+| GET | [`/api/listings`](#get-apilistings) | no | Search listings, with filters, sorting and pages |
+| GET | [`/api/listings/filters`](#get-apilistingsfilters) | no | Every option the search filters accept |
 | GET | [`/api/listings/:id`](#get-apilistingsid) | no | Everything about one listing (for the stay page) |
 | GET | [`/api/listings/:id/availability`](#get-apilistingsidavailabilityfromto) | no | Booked nights of a listing, for a calendar |
 | POST | [`/api/auth/register`](#post-apiauthregister) | no | Create an account and sign in |
@@ -70,35 +71,135 @@ if (!res.ok) showError(data.error);
 
 ## Listings
 
-### GET /api/listings?q=text
+### GET /api/listings
 
-Searches for listings whose city (`market`), neighborhood (`suburb` or `government_area`) or country
-contains the text, ignoring case. Returns the total number of matches and the 24 with the most reviews.
-An empty `q` returns no results. Only the first 100 characters of `q` are used.
+Search listings. Every option is optional and they all combine (a listing must match all of them).
+With no options at all, it pages through every listing. An option the search doesn't know is a `400`,
+so typos show up instead of being silently ignored.
 
+**Multi-select options are repeated**, one value per copy, not comma-separated (some amenity names
+contain commas or slashes):
+`?room_type=Private%20room&room_type=Shared%20room&amenity=Wifi&amenity=Kitchen`.
+In JavaScript, `URLSearchParams` does this with `params.append('amenity', name)` for each one.
+Take the exact values from [`GET /api/listings/filters`](#get-apilistingsfilters).
+
+| Option | Example | Matches listings that... |
+|---|---|---|
+| `q` | `q=Porto` | have this text in their city, neighborhood or country (ignoring case) |
+| `market` | `market=Barcelona` | are in this city (one value) |
+| `country` | `country=Spain` | are in this country (one value) |
+| `room_type` | `room_type=Private room` | have **any** of the chosen room types |
+| `property_type` | `property_type=Loft` | are **any** of the chosen property types |
+| `amenity` | `amenity=Wifi` | have **all** of the chosen amenities (up to 30) |
+| `min_accommodates` | `min_accommodates=4` | sleep at least this many guests |
+| `min_beds` | `min_beds=2` | have at least this many beds |
+| `min_price`, `max_price` | `min_price=40&max_price=150` | cost this much per night or more / or less (needs `market` or `country`, see below) |
+| `superhost` | `superhost=true` | have a superhost (`true`) or don't (`false`) |
+| `check_in`, `check_out` | `check_in=2027-01-10&check_out=2027-01-13` | are free for those nights, and allow a stay that long (see below) |
+
+| Option | Values | Default |
+|---|---|---|
+| `sort` | `reviews` (most reviewed first), `price_asc`, `price_desc`, `rating` (highest first, unrated last) | `reviews` |
+| `page` | 1 and up | 1 |
+| `limit` | results per page, 1 to 100 | 24 |
+
+**Price needs one currency.** Each listing's price is in its own country's currency (`currency` in
+every result), so `min_price`/`max_price` need a `country` or a `market` that uses one currency.
+Without one, or with a market that mixes currencies like `Other (International)`, the answer is
+`400`. (Sorting by price works anywhere, but only makes sense within one currency too.)
+
+**Dates** follow the booking rules: send both or neither, `check_in` from today up to 2 years ahead,
+`check_out` after it. A listing is left out if a confirmed booking takes any of those nights, or if
+the stay is shorter than its `minimum_nights` or longer than its `maximum_nights`.
+
+```
+GET /api/listings?market=Porto&room_type=Private%20room&amenity=Wifi&amenity=Kitchen&max_price=40&sort=rating&limit=2
+```
 ```json
 {
-  "query": "Oahu",
-  "total": 253,
+  "query": "",
+  "total": 51,
+  "page": 1,
+  "limit": 2,
+  "pages": 26,
+  "sort": "rating",
   "listings": [
     {
-      "_id": "4069429",
-      "name": "#Private Studio - Waikiki Dream",
-      "listing_url": "https://www.airbnb.com/rooms/4069429",
-      "room_type": "Entire home/apt",
-      "photo": "https://a0.muscache.com/im/pictures/...jpg",
-      "price": 124,
-      "rating": 95,
-      "reviews": 533,
-      "city": "Oahu",
-      "neighborhood": "Honolulu",
-      "country_code": "US"
+      "_id": "5008643",
+      "name": "BEST of Nature:Porto City Park/ocean of Matosinhos",
+      "listing_url": "https://www.airbnb.com/rooms/5008643",
+      "room_type": "Private room",
+      "property_type": "Apartment",
+      "photo": "https://a0.muscache.com/im/pictures/3bb89c31-328f-4bf0-aae8-06c7ad5ec8bf.jpg?aki_policy=large",
+      "price": 25,
+      "currency": "EUR",
+      "accommodates": 2,
+      "bedrooms": 1,
+      "beds": 1,
+      "rating": 100,
+      "reviews": 42,
+      "superhost": true,
+      "city": "Porto",
+      "neighborhood": "Matosinhos e Leça da Palmeira",
+      "country": "Portugal",
+      "country_code": "PT"
     }
   ]
 }
 ```
 
-`rating` is 0 to 100, or `null` for a listing with no scored reviews.
+- `total` counts every match; `listings` holds one page of them. `pages` is how many pages there
+  are; asking for a page past the end gives an empty `listings`.
+- `rating` is 0 to 100, or `null` for a listing with no scored reviews. `beds` and `bedrooms` can be
+  `null` when the host left them empty.
+- `currency` is worked out from the country (the data has none): USD, AUD, BRL, CAD, HKD, EUR or TRY.
+  The 19 listings in China are in the Hong Kong market and count as HKD.
+
+Errors: `400` with a message saying which option is wrong, for example
+"Unknown search option: room_typ.", "Prices are in each country's own currency. Pick a country or
+market to filter by price." or "check_in can't be in the past."
+
+### GET /api/listings/filters
+
+Every value the search options accept, with how many listings have each, so the page can build its
+controls without hard-coding anything. Lists are sorted most common first (countries and markets
+A to Z).
+
+```json
+{
+  "amenities": [
+    { "name": "Wifi", "count": 5303 },
+    { "name": "Essentials", "count": 5048 }
+  ],
+  "room_types": [
+    { "name": "Entire home/apt", "count": 3489 },
+    { "name": "Private room", "count": 1983 },
+    { "name": "Shared room", "count": 83 }
+  ],
+  "property_types": [
+    { "name": "Apartment", "count": 3626 },
+    { "name": "House", "count": 606 }
+  ],
+  "countries": [
+    { "name": "Australia", "country_code": "AU", "currency": "AUD", "count": 610, "min_price": 14, "max_price": 2356 }
+  ],
+  "markets": [
+    { "name": "Hong Kong", "count": 619, "countries": ["China", "Hong Kong"], "currency": "HKD", "min_price": 79, "max_price": 11681 },
+    { "name": "Other (International)", "count": 4, "countries": ["Brazil", "Portugal", "Turkey"], "currency": null, "min_price": null, "max_price": null }
+  ],
+  "max_accommodates": 16,
+  "max_beds": 25,
+  "superhost": [true, false],
+  "sorts": ["reviews", "price_asc", "price_desc", "rating"],
+  "default_sort": "reviews",
+  "default_limit": 24,
+  "max_limit": 100
+}
+```
+
+(Shortened: there are 185 amenities, 36 property types, 9 countries and 14 markets.)
+A market with `"currency": null` mixes currencies, so the page should not offer a price filter for
+it on its own. `min_price`/`max_price` give the range for a price slider in that currency.
 
 ### GET /api/listings/:id
 
@@ -117,7 +218,7 @@ Everything the stay page needs about one listing. No sign-in needed.
     "cancellation_policy": "moderate",
     "accommodates": 2, "bedrooms": 0, "beds": 1, "bathrooms": 1,
     "minimum_nights": 1, "maximum_nights": 1125,
-    "price": 124, "weekly_price": 789, "monthly_price": 2999,
+    "price": 124, "currency": "USD", "weekly_price": 789, "monthly_price": 2999,
     "security_deposit": null, "cleaning_fee": null, "extra_people": 0, "guests_included": 1,
     "street": "Honolulu, HI, United States", "neighborhood": "Honolulu", "city": "Oahu",
     "country": "United States", "country_code": "US",
