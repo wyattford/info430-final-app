@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StayFinder</title>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6e6e73; --accent:#e0475b; --bg:#fafafa; --on:#fde8eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:20px 32px; background:#fff; border-bottom:1px solid #eee; display:flex; align-items:center; gap:24px; flex-wrap:wrap; }
+  h1 { margin:0; font-size:26px; color:var(--accent); }
+  .tag { color:var(--muted); font-size:14px; }
+  form#search { display:flex; gap:8px; flex-wrap:wrap; margin-left:auto; }
+  input, select, button { font:inherit; font-size:15px; padding:9px 12px; border:1px solid #ccc; border-radius:8px; }
+  button { background:var(--accent); color:#fff; border:none; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid #ccc; }
+  button:disabled { opacity:.45; cursor:default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  nav { padding:12px 32px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  nav[hidden] { display:none; }
+  nav .count { margin-left:auto; color:var(--muted); font-size:14px; }
+  nav button.on { border-color:var(--accent); background:var(--on); color:var(--ink); font-weight:600; }
+  main { padding:8px 32px 40px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(250px,1fr)); gap:20px; }
+  .card { background:#fff; border-radius:12px; overflow:hidden; box-shadow:0 1px 3px rgba(0,0,0,.08); display:flex; flex-direction:column; color:inherit; text-decoration:none; }
+  .card img { width:100%; height:170px; object-fit:cover; background:#ddd; }
+  .ph { height:170px; display:flex; align-items:flex-end; padding:12px; color:#fff; font-weight:700; font-size:20px; }
+  .body { padding:12px 14px; display:flex; flex-direction:column; gap:4px; flex:1; }
+  .name { font-weight:600; }
+  .meta { color:var(--muted); font-size:13px; }
+  .row { display:flex; justify-content:space-between; align-items:center; margin-top:auto; padding-top:8px; }
+  .price { font-weight:700; }
+  #status { color:var(--muted); margin:6px 0 14px; }
+  #status.err { color:#c62828; }
+  .pager { display:flex; justify-content:center; align-items:center; gap:14px; margin-top:24px; }
+  dialog { border:none; border-radius:12px; width:min(480px,92vw); padding:22px; max-height:90vh; }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  dialog h3 { margin:0 0 14px; }
+  fieldset { border:0; padding:0; margin:0 0 16px; }
+  legend, .lbl { font-weight:600; font-size:14px; margin-bottom:6px; padding:0; display:block; }
+  .two { display:flex; gap:8px; }
+  .two > div { flex:1; }
+  .two input { width:100%; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip input { position:absolute; opacity:0; pointer-events:none; }
+  .chip span { display:inline-block; padding:6px 12px; border:1px solid #ccc; border-radius:999px; font-size:14px; cursor:pointer; background:#fff; }
+  .chip input:checked + span { background:var(--on); border-color:var(--accent); font-weight:600; }
+  .chip input:focus-visible + span { outline:2px solid var(--accent); outline-offset:2px; }
+  .hint { color:var(--muted); font-size:12px; margin:4px 0 0; }
+  .sortopt { display:flex; align-items:center; gap:10px; padding:10px 4px; border-bottom:1px solid #eee; cursor:pointer; }
+  .sortopt input { accent-color:var(--accent); }
+  .foot { display:flex; justify-content:space-between; gap:8px; margin-top:8px; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>StayFinder</h1><div class="tag">Find the right stay for your group</div></div>
+  <form id="search">
+    <input id="loc" list="places" placeholder="City or country (try Sydney)" size="26" autocomplete="off">
+    <datalist id="places"></datalist>
+    <button>Search</button>
+    <button type="button" class="ghost" id="jordan" title="Australia, pool, 3+ beds, 6 guests">Jordan's trip</button>
+  </form>
+</header>
+
+<nav id="bar" hidden>
+  <button type="button" class="ghost" id="filterBtn">Filter</button>
+  <button type="button" class="ghost" id="sortBtn">Sort: Most reviewed</button>
+  <span class="count" id="count"></span>
+</nav>
+
+<main>
+  <div id="status">Choose a location to start.</div>
+  <div class="grid" id="grid"></div>
+  <div class="pager" id="pager" hidden>
+    <button type="button" class="ghost" id="prev">Previous</button>
+    <span class="meta" id="pageInfo"></span>
+    <button type="button" class="ghost" id="next">Next</button>
+  </div>
+</main>
+
+<dialog id="filterDlg">
+  <h3>Filter</h3>
+  <fieldset><legend>Must have</legend><div class="chips" id="fAmenities"></div></fieldset>
+  <fieldset>
+    <div class="two">
+      <div><label class="lbl" for="fGuests">Guests (min)</label><input id="fGuests" type="number" min="1" max="100" placeholder="Any"></div>
+      <div><label class="lbl" for="fBeds">Beds (min)</label><input id="fBeds" type="number" min="0" max="100" placeholder="Any"></div>
+    </div>
+  </fieldset>
+  <fieldset><legend>Place type</legend><div class="chips" id="fRooms"></div></fieldset>
+  <fieldset>
+    <legend>Price per night <span id="fCur"></span></legend>
+    <div class="two"><input id="fMin" type="number" min="0" placeholder="Min" aria-label="Minimum price"><input id="fMax" type="number" min="0" placeholder="Max" aria-label="Maximum price"></div>
+    <p class="hint" id="fPriceHint"></p>
+  </fieldset>
+  <fieldset>
+    <legend>Dates (optional)</legend>
+    <div class="two"><input id="fIn" type="date" aria-label="Check in"><input id="fOut" type="date" aria-label="Check out"></div>
+  </fieldset>
+  <fieldset><label class="chip"><input type="checkbox" id="fSuper"><span>Superhosts only</span></label></fieldset>
+  <div class="foot">
+    <button type="button" class="ghost" id="fClear">Clear all</button>
+    <span><button type="button" class="ghost" id="fCancel">Cancel</button> <button type="button" id="fApply">Show stays</button></span>
+  </div>
+</dialog>
+
+<dialog id="sortDlg">
+  <h3>Sort by</h3>
+  <div id="sortOpts"></div>
+  <div class="foot"><span></span><button type="button" class="ghost" id="sortClose">Close</button></div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const SORTS = { reviews: 'Most reviewed', rating: 'Top rated', price_asc: 'Price: low to high', price_desc: 'Price: high to low' };
+const blank = () => ({ amenity: [], room: [], guests: '', beds: '', min: '', max: '', ci: '', co: '', superhost: false });
+const state = { loc: null, sort: 'reviews', page: 1, f: blank() };
+let meta = null;
+
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = (n, cur) => cur ? new Intl.NumberFormat(undefined, { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(n) : String(Math.round(n));
+
+// ---------- location: a market or country name uses that exact filter, anything else is a text search ----------
+function resolveLocation(text) {
+  const t = text.trim().toLowerCase();
+  if (!t) return null;
+  const m = meta.markets.find(x => x.name.toLowerCase() === t);
+  if (m) return { param: 'market', value: m.name, label: m.name, currency: m.currency };
+  const c = meta.countries.find(x => x.name.toLowerCase() === t);
+  if (c) return { param: 'country', value: c.name, label: c.name, currency: c.currency };
+  return { param: 'q', value: text.trim(), label: text.trim(), currency: null };
+}
+
+// ---------- build the choice controls from the server's own option lists ----------
+function chip(parent, name, value) {
+  const l = document.createElement('label'); l.className = 'chip';
+  l.innerHTML = `<input type="checkbox" name="${name}" value="${esc(value)}"><span>${esc(value)}</span>`;
+  parent.append(l);
+}
+const ticked = name => [...document.querySelectorAll(`input[name=${name}]:checked`)].map(i => i.value);
+
+async function init() {
+  meta = await (await fetch('/api/listings/filters')).json();
+  const names = [...new Set([...meta.markets.map(m => m.name), ...meta.countries.map(c => c.name)])];
+  $('places').innerHTML = names.map(n => `<option value="${esc(n)}">`).join('');
+  const top = meta.amenities.slice(0, 8).map(a => a.name);
+  const pools = meta.amenities.filter(a => /pool/i.test(a.name)).map(a => a.name);
+  [...new Set([...pools, ...top])].forEach(n => chip($('fAmenities'), 'amenity', n));
+  meta.room_types.forEach(r => chip($('fRooms'), 'room', r.name));
+  $('sortOpts').innerHTML = Object.entries(SORTS).map(([k, v]) =>
+    `<label class="sortopt"><input type="radio" name="sort" value="${k}"> ${v}</label>`).join('');
+  $('sortOpts').addEventListener('change', e => { state.sort = e.target.value; $('sortDlg').close(); go(true); });
+}
+
+// ---------- state <-> filter dialog ----------
+function syncControls() {
+  const f = state.f;
+  document.querySelectorAll('input[name=amenity]').forEach(i => i.checked = f.amenity.includes(i.value));
+  document.querySelectorAll('input[name=room]').forEach(i => i.checked = f.room.includes(i.value));
+  $('fGuests').value = f.guests; $('fBeds').value = f.beds; $('fMin').value = f.min; $('fMax').value = f.max;
+  $('fIn').value = f.ci; $('fOut').value = f.co; $('fSuper').checked = f.superhost;
+  const cur = state.loc && state.loc.currency;
+  $('fMin').disabled = $('fMax').disabled = !cur;
+  $('fCur').textContent = cur ? `(${cur})` : '';
+  $('fPriceHint').textContent = cur ? '' : 'Choose a city or country from the suggestions to filter by price.';
+}
+function readControls() {
+  state.f = { amenity: ticked('amenity'), room: ticked('room'), guests: $('fGuests').value, beds: $('fBeds').value,
+    min: $('fMin').value, max: $('fMax').value, ci: $('fIn').value, co: $('fOut').value, superhost: $('fSuper').checked };
+}
+const activeCount = () => { const f = state.f;
+  return f.amenity.length + f.room.length + (f.guests !== '') + (f.beds !== '') + (f.min !== '' || f.max !== '') + (!!(f.ci && f.co)) + f.superhost; };
+
+// ---------- ask the server ----------
+function params() {
+  const p = new URLSearchParams(), f = state.f;
+  p.append(state.loc.param, state.loc.value);
+  f.amenity.forEach(a => p.append('amenity', a));
+  f.room.forEach(r => p.append('room_type', r));
+  if (f.guests !== '') p.append('min_accommodates', f.guests);
+  if (f.beds !== '') p.append('min_beds', f.beds);
+  if (state.loc.currency) { if (f.min !== '') p.append('min_price', f.min); if (f.max !== '') p.append('max_price', f.max); }
+  if (f.superhost) p.append('superhost', 'true');
+  if (f.ci && f.co) { p.append('check_in', f.ci); p.append('check_out', f.co); }
+  p.append('sort', state.sort); p.append('page', state.page);
+  return p;
+}
+
+async function go(resetPage) {
+  if (resetPage) state.page = 1;
+  $('bar').hidden = false;
+  const n = activeCount();
+  $('filterBtn').textContent = n ? `Filter (${n})` : 'Filter';
+  $('filterBtn').classList.toggle('on', n > 0);
+  $('sortBtn').textContent = 'Sort: ' + SORTS[state.sort];
+  $('status').className = ''; $('status').textContent = 'Searching…';
+  try {
+    const res = await fetch('/api/listings?' + params());
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    draw(data);
+  } catch (err) {
+    $('grid').replaceChildren(); $('pager').hidden = true; $('count').textContent = '';
+    $('status').className = 'err'; $('status').textContent = err.message;
+  }
+}
+
+function draw(data) {
+  $('status').textContent = data.total === 0 ? `No stays in ${state.loc.label} match these filters.` : `Stays in ${state.loc.label}`;
+  $('count').textContent = `${data.total.toLocaleString()} stay${data.total === 1 ? '' : 's'}`;
+  const grid = $('grid'); grid.innerHTML = '';
+  for (const l of data.listings) {
+    const a = document.createElement('a');
+    a.className = 'card'; a.href = l.listing_url; a.target = '_blank'; a.rel = 'noopener';
+    a.innerHTML = `
+      <img src="${esc(l.photo || '')}" alt="" loading="lazy">
+      <div class="body">
+        <div class="name">${esc(l.name)}</div>
+        <div class="meta">${esc(l.neighborhood || '')}${l.neighborhood ? ', ' : ''}${esc(l.city || '')} · ${esc(l.room_type)}</div>
+        <div class="meta">Sleeps ${l.accommodates} · ${l.beds ?? '?'} bed${l.beds === 1 ? '' : 's'}${l.superhost ? ' · Superhost' : ''}</div>
+        <div class="meta">${l.rating != null ? '★ ' + l.rating + '/100 · ' + l.reviews + ' reviews' : 'No rating yet'}</div>
+        <div class="row"><span class="price">${esc(money(l.price, l.currency))}<span class="meta"> /night</span></span></div>
+      </div>`;
+    a.querySelector('img').onerror = e => {
+      // Some photo links no longer work: show a colored tile instead.
+      const ph = document.createElement('div'); ph.className = 'ph';
+      const hue = [...String(l._id)].reduce((s, c) => s + c.charCodeAt(0), 0) % 360;
+      ph.style.background = `linear-gradient(135deg, hsl(${hue},55%,62%), hsl(${(hue + 40) % 360},55%,48%))`;
+      ph.textContent = l.city || '';
+      e.target.replaceWith(ph);
+    };
+    grid.appendChild(a);
+  }
+  $('pager').hidden = data.pages <= 1;
+  $('pageInfo').textContent = `Page ${data.page} of ${data.pages}`;
+  $('prev').disabled = data.page <= 1;
+  $('next').disabled = data.page >= data.pages;
+}
+
+// ---------- wiring ----------
+$('search').onsubmit = e => {
+  e.preventDefault();
+  const loc = resolveLocation($('loc').value);
+  if (!loc) { $('status').textContent = 'Enter a city or country first.'; return; }
+  if (!state.loc || state.loc.value !== loc.value) state.f.min = state.f.max = '';   // prices don't carry across currencies
+  state.loc = loc;
+  go(true);
+};
+$('filterBtn').onclick = () => { syncControls(); $('filterDlg').showModal(); };
+$('fCancel').onclick = () => $('filterDlg').close();
+$('fApply').onclick = () => { readControls(); $('filterDlg').close(); go(true); };
+$('fClear').onclick = () => { state.f = blank(); syncControls(); };
+$('sortBtn').onclick = () => {
+  document.querySelectorAll('input[name=sort]').forEach(i => i.checked = i.value === state.sort);
+  $('sortDlg').showModal();
+};
+$('sortClose').onclick = () => $('sortDlg').close();
+$('prev').onclick = () => { state.page--; go(false); window.scrollTo({ top: 0 }); };
+$('next').onclick = () => { state.page++; go(false); window.scrollTo({ top: 0 }); };
+
+// Jordan: Australia, a pool, at least 3 beds, room for Jordan + 5 friends.
+$('jordan').onclick = () => {
+  $('loc').value = 'Australia';
+  state.loc = resolveLocation('Australia');
+  state.f = blank();
+  state.f.amenity = meta.amenities.filter(a => /pool/i.test(a.name)).map(a => a.name).slice(0, 1);
+  state.f.beds = '3'; state.f.guests = '6';
+  go(true);
+};
+
+init().catch(err => { $('status').className = 'err'; $('status').textContent = 'Could not load options: ' + err.message; });
+</script>
+</body>
+</html>
