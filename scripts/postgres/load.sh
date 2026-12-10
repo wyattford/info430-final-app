@@ -32,9 +32,9 @@ INSERT INTO listing_amenities (listing_id, amenity_id)
 \copy reviewers          FROM '$CSV_DIR/reviewers.csv'          WITH (FORMAT csv, HEADER true)
 \copy reviews            FROM '$CSV_DIR/reviews.csv'            WITH (FORMAT csv, HEADER true)
 
--- Dropping listings above also dropped the bookmarks -> listings and bookings -> listings
--- constraints. Put them back (this fails, and the whole reload is undone, if a bookmark or
--- booking points at a listing that is gone).
+-- Dropping listings and hosts above also dropped the bookmarks -> listings, bookings -> listings
+-- and users -> hosts constraints. Put them back (this fails, and the whole reload is undone, if a
+-- bookmark or booking points at a listing that is gone, or a host account at a host that is gone).
 DO \$\$
 BEGIN
   IF to_regclass('public.bookmarks') IS NOT NULL THEN
@@ -46,6 +46,11 @@ BEGIN
     ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_listing_id_fkey;
     ALTER TABLE bookings ADD CONSTRAINT bookings_listing_id_fkey
       FOREIGN KEY (listing_id) REFERENCES listings;
+  END IF;
+  IF EXISTS (SELECT 1 FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'host_id') THEN
+    ALTER TABLE users DROP CONSTRAINT IF EXISTS users_host_id_fkey;
+    ALTER TABLE users ADD CONSTRAINT users_host_id_fkey FOREIGN KEY (host_id) REFERENCES hosts;
   END IF;
 END
 \$\$;

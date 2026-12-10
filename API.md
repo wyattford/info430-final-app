@@ -27,6 +27,10 @@ query and answers with JSON. The browser never talks to the database.
 | GET | [`/api/me/bookings`](#get-apimebookings) | yes | Your bookings, upcoming first |
 | GET | [`/api/me/bookings/:id`](#get-apimebookingsid) | yes | One of your bookings |
 | POST | [`/api/me/bookings/:id/cancel`](#post-apimebookingsidcancel) | yes | Cancel a booking before check-in |
+| GET | [`/api/host/listings`](#get-apihostlistings) | host | Your listings, with upcoming bookings |
+| GET | [`/api/host/bookings`](#get-apihostbookings) | host | Bookings at your listings |
+| GET | [`/api/host/bookings/:id`](#get-apihostbookingsid) | host | One booking at your listings |
+| POST | [`/api/host/bookings/:id/cancel`](#post-apihostbookingsidcancel) | host | Cancel a guest's booking before check-in |
 
 ## Rules for every request
 
@@ -43,6 +47,7 @@ query and answers with JSON. The browser never talks to the database.
   |---|---|
   | 400 | Bad input (the message says what's wrong) |
   | 401 | Not signed in, or a wrong password |
+  | 403 | Signed in but not allowed: a host endpoint without a host account, or booking your own listing |
   | 404 | No such listing, bookmark, booking or route |
   | 409 | A conflict: those dates are already booked, that email already has an account, or the booking can't be cancelled |
   | 415 | Body not sent as JSON |
@@ -241,7 +246,8 @@ Everything the stay page needs about one listing. No sign-in needed.
     "latest_reviews": [
       { "_id": "417029541", "date": "2019-02-25T08:00:00.000Z", "reviewer": "Lisa", "comments": "Dana's place is perfectly situated..." }
     ],
-    "bookmarked": null
+    "bookmarked": null,
+    "is_yours": null
   }
 }
 ```
@@ -252,6 +258,8 @@ Everything the stay page needs about one listing. No sign-in needed.
 - `amenities` are sorted A to Z. `latest_reviews` holds the 10 newest reviews; `reviews_count` is the
   total.
 - `bookmarked` is `true` or `false` when you're signed in, and `null` when you're not.
+- `is_yours` is `true` when the signed-in user is this listing's host (hide the Book button: hosts
+  can't book their own listings), `false` for anyone else signed in, and `null` when signed out.
 
 Errors: `400` if the id isn't a number, `404` if there is no listing with that id.
 
@@ -267,9 +275,14 @@ A `user` in any response has these fields, and nothing else (never a password or
   "email": "ana@uw.edu",
   "display_name": "Ana",
   "created_at": "2026-12-10T18:03:35.248Z",
-  "last_login_at": "2026-12-10T18:03:35.248Z"
+  "last_login_at": "2026-12-10T18:03:35.248Z",
+  "host_id": null,
+  "is_host": false
 }
 ```
+
+For a host account, `host_id` is their host's id (like `"97240131"`) and `is_host` is `true`; see
+[Hosts](#hosts).
 
 ### POST /api/auth/register
 
@@ -479,6 +492,7 @@ Returns `201`:
     "total_price": 342,
     "created_at": "2026-12-10T18:22:13.929Z",
     "cancelled_at": null,
+    "cancelled_by": null,
     "listing": {
       "_id": "2991893",
       "name": "Sunny penthouse with Parking",
@@ -497,6 +511,8 @@ Returns `201`:
 Errors:
 - `400` with a message saying which rule failed, for example "This place needs a stay of at least
   2 nights.", "This place sleeps at most 5 guests." or "check_in can't be in the past."
+- `403` "You can't book your own listing." (a host booking one of their own listings; hosts can
+  book anyone else's).
 - `404` no listing with that id.
 - `409` "Those dates are already booked. Pick other dates."
 
@@ -517,8 +533,128 @@ missing one.
 ### POST /api/me/bookings/:id/cancel
 
 Cancels a confirmed booking whose check-in is after today. Send `{}`. Returns
-`{ "booking": { ... } }` with `"status": "cancelled"` and `cancelled_at` set. The nights are free to
-book again; the booking stays in your list.
+`{ "booking": { ... } }` with `"status": "cancelled"`, `cancelled_at` set and `"cancelled_by": "guest"`.
+The nights are free to book again; the booking stays in your list. If the host cancelled your
+booking instead, it shows `"cancelled_by": "host"`.
 
 Errors: `404` no booking with that id (or not yours), `409` already cancelled, or check-in is
+today or past.
+
+---
+
+## Hosts
+
+A host is a normal user whose account is linked to a host from the Airbnb data (`users.host_id`,
+migration 0004). Their listings are the listings with that `host_id`. A host can still book other
+hosts' places as a guest (their own trips are at `/api/me/bookings`), but not their own listings.
+
+**There is no endpoint to become a host:** nothing in the data proves who owns a host profile, so
+the team links demo accounts by hand. Register the account normally, then:
+
+```sql
+UPDATE users SET host_id = 97240131 WHERE email = 'demo-host@example.com';
+```
+
+Each host can be linked to one account. Hosts with the most listings: 97240131 (Jov, 18),
+12243051 (Sonder, 11), 4459553 (Eva&Jacques, 9), 38459934 (Alejandro, 9). Jov's listings need
+stays of 29 nights or more.
+
+All four endpoints below need a host account: `401` when signed out, `403` "This needs a host
+account." for other users. A host only ever sees bookings at their own listings; one at someone
+else's listing is a `404`, the same as a missing one. **Guests appear by display name only**: hosts
+never see a guest's email.
+
+### GET /api/host/listings
+
+Your listings, most reviewed first, with the same card fields as search plus how many upcoming
+bookings each has and the next check-in.
+
+```json
+{
+  "total": 18,
+  "listings": [
+    {
+      "_id": "30258594",
+      "name": "SALE === SALE === SALE room for 1 person",
+      "listing_url": "https://www.airbnb.com/rooms/30258594",
+      "room_type": "Private room",
+      "property_type": "Apartment",
+      "photo": "https://a0.muscache.com/im/pictures/3f811814-36f0-4af9-bc75-2eb9dd4c052a.jpg?aki_policy=large",
+      "price": 110,
+      "currency": "HKD",
+      "accommodates": 1,
+      "beds": 1,
+      "rating": 100,
+      "reviews": 1,
+      "city": "Hong Kong",
+      "neighborhood": "Wan Chai",
+      "country_code": "HK",
+      "upcoming_bookings": 1,
+      "next_check_in": "2027-04-01"
+    }
+  ]
+}
+```
+
+"Upcoming" means confirmed and not yet checked out, so a stay in progress counts.
+`next_check_in` is `null` when there are none.
+
+### GET /api/host/bookings
+
+Bookings at your listings. Upcoming and current stays first (soonest first), then past and
+cancelled ones (newest check-in first). Every option is optional:
+
+| Option | Values |
+|---|---|
+| `listing_id` | only bookings at this listing |
+| `status` | `confirmed` or `cancelled` |
+| `when` | `upcoming` (confirmed, not yet checked out) or `past` (checked out) |
+| `page`, `limit` | as in search: page 1 and up, 1 to 100 per page, default 24 |
+
+```json
+{
+  "total": 2,
+  "page": 1,
+  "limit": 24,
+  "pages": 1,
+  "bookings": [
+    {
+      "_id": "54",
+      "listing_id": "30258594",
+      "check_in": "2027-04-01",
+      "check_out": "2027-05-01",
+      "nights": 30,
+      "guests": 1,
+      "status": "confirmed",
+      "nightly_price": 110,
+      "cleaning_fee": 0,
+      "extra_guest_fee": 0,
+      "total_price": 3300,
+      "created_at": "2026-12-10T19:40:12.120Z",
+      "cancelled_at": null,
+      "cancelled_by": null,
+      "listing": { "_id": "30258594", "name": "SALE === SALE === SALE room for 1 person", "photo": "https://a0.muscache.com/im/pictures/3f811814-36f0-4af9-bc75-2eb9dd4c052a.jpg?aki_policy=large", "room_type": "Private room", "city": "Hong Kong", "neighborhood": "Wan Chai", "country_code": "HK" },
+      "guest": { "display_name": "Ana" },
+      "upcoming": true
+    }
+  ]
+}
+```
+
+Errors: `400` for a bad or unknown option, for example "Unknown option: listing." or "status must
+be confirmed or cancelled."
+
+### GET /api/host/bookings/:id
+
+One booking at your listings, in the same shape: `{ "booking": { ... } }`. `404` if there is no
+such booking at your listings.
+
+### POST /api/host/bookings/:id/cancel
+
+Cancels a guest's booking at your listing. Same rule as a guest cancelling: only a confirmed
+booking, and only before its check-in day. Send `{}`. Returns `{ "booking": { ... } }` with
+`"status": "cancelled"` and `"cancelled_by": "host"`; the guest sees the same. The nights are free
+to book again.
+
+Errors: `404` no booking with that id at your listings, `409` already cancelled, or check-in is
 today or past.

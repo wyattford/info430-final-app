@@ -259,7 +259,8 @@ router.get('/listings/filters', wrap(async (req, res) => {
 
 // ---------- GET /api/listings/:id ----------
 // Everything the stay page needs about one listing: its details, its host, its amenities, its
-// 10 newest reviews, and (only if you are signed in) whether you have bookmarked it.
+// 10 newest reviews, and (only if you are signed in) whether you have bookmarked it and whether
+// it is your own listing (so the page can hide the Book button).
 // 400 if the id isn't a number, 404 if there is no such listing.
 router.get('/listings/:id', wrap(async (req, res) => {
   const id = req.params.id;
@@ -330,7 +331,8 @@ router.get('/listings/:id', wrap(async (req, res) => {
       ...listing.rows[0],
       amenities: amenities.rows.map(a => a.name),
       latest_reviews: reviews.rows,
-      bookmarked: bookmark ? bookmark.rowCount > 0 : null
+      bookmarked: bookmark ? bookmark.rowCount > 0 : null,
+      is_yours: req.user ? req.user.host_id === listing.rows[0].host.host_id : null
     }
   });
 }));
@@ -342,3 +344,5 @@ router.use((err, req, res, next) => {
 });
 
 module.exports = router;
+// Shared with routes/host.js.
+module.exports.CURRENCY_SQL = CURRENCY_SQL;

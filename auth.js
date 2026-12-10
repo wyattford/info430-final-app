@@ -83,7 +83,8 @@ async function loadSession(req, res, next) {
     if (!token) return next();
     const tokenHash = hashToken(token);
     const { rows } = await pool.query(
-      `SELECT u.user_id, u.email, u.display_name, u.created_at, u.last_login_at, s.last_seen_at
+      `SELECT u.user_id, u.email, u.display_name, u.created_at, u.last_login_at,
+              u.host_id, (u.host_id IS NOT NULL) AS is_host, s.last_seen_at
        FROM sessions s JOIN users u USING (user_id)
        WHERE s.token_hash = $1 AND s.expires_at > now()`,
       [tokenHash]
@@ -117,10 +118,18 @@ function requireUser(req, res, next) {
   next();
 }
 
+// Put in front of routes only hosts may use. req.user.host_id (from the session, never from the
+// browser) says whose listings are theirs.
+function requireHost(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Please sign in.' });
+  if (!req.user.host_id) return res.status(403).json({ error: 'This needs a host account.' });
+  next();
+}
+
 module.exports = {
   MAX_FAILED_LOGINS, LOCK_MINUTES,
   hashPassword, verifyPassword, passwordNeedsRehash, verifyAgainstDummy,
   createSession, deleteExpiredSessions,
   setSessionCookie, clearSessionCookie,
-  loadSession, requireUser
+  loadSession, requireUser, requireHost
 };

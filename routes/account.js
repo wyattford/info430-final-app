@@ -36,7 +36,8 @@ const givenPassword = value => (typeof value === 'string' && value.length <= 102
 // Postgres error 23505 = a unique rule was broken; here that means the email is taken.
 const isEmailTaken = err => err.code === '23505' && err.constraint === 'users_email_lower_key';
 
-const USER_COLUMNS = 'user_id, email, display_name, created_at, last_login_at';
+// host_id links a host's account to their listings (NULL for everyone else); see migration 0004.
+const USER_COLUMNS = 'user_id, email, display_name, created_at, last_login_at, host_id, (host_id IS NOT NULL) AS is_host';
 
 // ---------- register, sign in, sign out ----------
 

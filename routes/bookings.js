@@ -11,6 +11,9 @@
 // That holds even when two people book at the same moment, so this file never checks for
 // overlaps itself; it just turns the database's refusal (error 23P01) into a 409.
 //
+// Hosts can't book their own listings (checked inside the same INSERT). A host can also cancel
+// bookings at their listings: see routes/host.js. cancelled_by says who cancelled.
+//
 // A stay covers the nights from check_in up to, not including, check_out. Dates are plain
 // "YYYY-MM-DD" strings in and out. "Today" is the database server's date (CURRENT_DATE).
 const express = require('express');
@@ -48,7 +51,8 @@ const BOOKING_COLUMNS = `
   b.extra_guest_fee::float8    AS extra_guest_fee,
   b.total_price::float8        AS total_price,
   b.created_at,
-  b.cancelled_at`;
+  b.cancelled_at,
+  b.cancelled_by`;
 
 // A short card for the listing, like a search result, for lists of bookings.
 const LISTING_CARD = `
@@ -135,6 +139,8 @@ router.post('/me/bookings', auth.requireUser, wrap(async (req, res) => {
          AND s.check_in <= CURRENT_DATE + ${MAX_DAYS_AHEAD}
          AND s.nights BETWEEN l.minimum_nights AND l.maximum_nights
          AND $5::int <= l.accommodates
+         -- a host can't book their own listing (host_id is NULL for non-hosts, so they pass)
+         AND l.host_id IS DISTINCT FROM (SELECT u.host_id FROM users u WHERE u.user_id = $2)
        RETURNING booking_id`,
       [listingId, req.user.user_id, checkIn, checkOut, guests]
     ));
@@ -149,11 +155,13 @@ router.post('/me/bookings', auth.requireUser, wrap(async (req, res) => {
     // Nothing was inserted, so a rule failed. Find out which one, to tell the user.
     const { rows: [l] } = await pool.query(
       `SELECT minimum_nights, maximum_nights, accommodates,
+              host_id IS NOT DISTINCT FROM $2::bigint AS is_yours,
               CURRENT_DATE::text AS today, (CURRENT_DATE + ${MAX_DAYS_AHEAD})::text AS latest
        FROM listings WHERE listing_id = $1`,
-      [listingId]
+      [listingId, req.user.host_id]
     );
     if (!l) return res.status(404).json({ error: 'No listing with that id.' });
+    if (req.user.host_id && l.is_yours) return res.status(403).json({ error: "You can't book your own listing." });
     const nights = daysBetween(checkIn, checkOut);
     let error = 'This stay could not be booked.';
     if (checkIn < l.today) error = "check_in can't be in the past.";
@@ -207,7 +215,7 @@ router.get('/me/bookings/:id', auth.requireUser, wrap(async (req, res) => {
 router.post('/me/bookings/:id/cancel', auth.requireUser, wrap(async (req, res) => {
   if (!isId(req.params.id)) return res.status(400).json({ error: 'Booking id must be a number.' });
   const { rows } = await pool.query(
-    `UPDATE bookings SET status = 'cancelled', cancelled_at = now()
+    `UPDATE bookings SET status = 'cancelled', cancelled_at = now(), cancelled_by = 'guest'
      WHERE booking_id = $1 AND user_id = $2 AND status = 'confirmed' AND check_in > CURRENT_DATE
      RETURNING booking_id`,
     [req.params.id, req.user.user_id]
@@ -230,3 +238,6 @@ router.post('/me/bookings/:id/cancel', auth.requireUser, wrap(async (req, res) =
 }));
 
 module.exports = router;
+// Shared with routes/host.js so both describe a booking the same way.
+module.exports.BOOKING_COLUMNS = BOOKING_COLUMNS;
+module.exports.LISTING_CARD = LISTING_CARD;

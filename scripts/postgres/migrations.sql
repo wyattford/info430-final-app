@@ -171,6 +171,35 @@ COMMIT;
 
 
 -- --------------------------------------------------------------------------------------------
+-- 0004: host accounts, and who cancelled a booking
+-- --------------------------------------------------------------------------------------------
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0004_host_accounts') AS pending \gset
+\if :pending
+\echo Applying 0004_host_accounts
+
+-- A user is a host when host_id links them to a host from the Airbnb data; their listings are
+-- the listings with that host_id. NULL for everyone else. One login per host (UNIQUE).
+-- Nobody can link themselves: the team links demo accounts by hand. A host is still a normal
+-- user and can book other hosts' places.
+-- The constraint is named so load.sh can put it back after reloading the hosts.
+ALTER TABLE users ADD COLUMN host_id bigint
+  CONSTRAINT users_host_id_key UNIQUE
+  CONSTRAINT users_host_id_fkey REFERENCES hosts;
+
+-- Guests and hosts can both cancel, so record which one did. Bookings cancelled before this
+-- migration could only have been cancelled by their guest.
+ALTER TABLE bookings ADD COLUMN cancelled_by text CHECK (cancelled_by IN ('guest', 'host'));
+UPDATE bookings SET cancelled_by = 'guest' WHERE status = 'cancelled';
+ALTER TABLE bookings ADD CONSTRAINT bookings_cancelled_by_check1
+  CHECK ((status = 'cancelled') = (cancelled_by IS NOT NULL));
+
+INSERT INTO schema_migrations (id) VALUES ('0004_host_accounts');
+\endif
+COMMIT;
+
+
+-- --------------------------------------------------------------------------------------------
 -- Template for the next migration: copy everything between the lines, uncomment it, and
 -- change NNNN_short_name in BOTH places.
 -- --------------------------------------------------------------------------------------------
