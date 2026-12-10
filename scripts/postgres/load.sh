@@ -32,14 +32,20 @@ INSERT INTO listing_amenities (listing_id, amenity_id)
 \copy reviewers          FROM '$CSV_DIR/reviewers.csv'          WITH (FORMAT csv, HEADER true)
 \copy reviews            FROM '$CSV_DIR/reviews.csv'            WITH (FORMAT csv, HEADER true)
 
--- Dropping listings above also dropped the bookmarks -> listings constraint. Put it back
--- (this fails, and the whole reload is undone, if a bookmark points at a listing that is gone).
+-- Dropping listings above also dropped the bookmarks -> listings and bookings -> listings
+-- constraints. Put them back (this fails, and the whole reload is undone, if a bookmark or
+-- booking points at a listing that is gone).
 DO \$\$
 BEGIN
   IF to_regclass('public.bookmarks') IS NOT NULL THEN
     ALTER TABLE bookmarks DROP CONSTRAINT IF EXISTS bookmarks_listing_id_fkey;
     ALTER TABLE bookmarks ADD CONSTRAINT bookmarks_listing_id_fkey
       FOREIGN KEY (listing_id) REFERENCES listings ON DELETE CASCADE;
+  END IF;
+  IF to_regclass('public.bookings') IS NOT NULL THEN
+    ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_listing_id_fkey;
+    ALTER TABLE bookings ADD CONSTRAINT bookings_listing_id_fkey
+      FOREIGN KEY (listing_id) REFERENCES listings;
   END IF;
 END
 \$\$;

@@ -8,6 +8,7 @@ const { pool } = require('./db');
 const auth = require('./auth');
 const accountRoutes = require('./routes/account');
 const bookmarkRoutes = require('./routes/bookmarks');
+const bookingRoutes = require('./routes/bookings');
 
 const app = express();
 app.use(express.json({ limit: '10kb' }));
@@ -24,6 +25,7 @@ app.use('/api', (req, res, next) => {
 app.use('/api', auth.loadSession);
 app.use('/api', accountRoutes);
 app.use('/api', bookmarkRoutes);
+app.use('/api', bookingRoutes);
 
 // Turn user text into a LIKE pattern that means "contains this text".
 // Escaping stops % and _ in the search from acting as wildcards.

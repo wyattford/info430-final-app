@@ -119,6 +119,58 @@ COMMIT;
 
 
 -- --------------------------------------------------------------------------------------------
+-- 0003: bookings, with no two confirmed stays at one listing sharing a night
+-- --------------------------------------------------------------------------------------------
+BEGIN;
+SELECT NOT EXISTS (SELECT 1 FROM schema_migrations WHERE id = '0003_bookings') AS pending \gset
+\if :pending
+\echo Applying 0003_bookings
+
+-- btree_gist lets one GiST index compare plain values with = (listing_id) next to ranges
+-- with && (dates), which the no-overlap rule below needs.
+CREATE EXTENSION IF NOT EXISTS btree_gist;
+
+-- One row per booking. A stay covers the nights from check_in up to, but not including,
+-- check_out: someone leaving on the 15th does not block someone arriving on the 15th.
+-- Prices are copied from the listing when booked, so later price changes don't alter it.
+-- Money is in the listing's local currency, like listings.price.
+-- Cancelling keeps the row (status 'cancelled') and frees its nights.
+-- Deleting the user deletes their bookings. Deleting a listing is refused while it has bookings.
+-- The listings constraint is named so load.sh can put it back after reloading the listings.
+CREATE TABLE bookings (
+  booking_id      bigint        GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  listing_id      bigint        NOT NULL,
+  user_id         bigint        NOT NULL REFERENCES users ON DELETE CASCADE,
+  check_in        date          NOT NULL,
+  check_out       date          NOT NULL,
+  guests          smallint      NOT NULL CHECK (guests >= 1),
+  status          text          NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'cancelled')),
+  nightly_price   numeric(10,2) NOT NULL CHECK (nightly_price >= 0),
+  cleaning_fee    numeric(10,2) NOT NULL DEFAULT 0 CHECK (cleaning_fee >= 0),
+  extra_guest_fee numeric(10,2) NOT NULL DEFAULT 0 CHECK (extra_guest_fee >= 0),  -- per extra guest, per night
+  total_price     numeric(10,2) NOT NULL CHECK (total_price >= 0),
+  created_at      timestamptz   NOT NULL DEFAULT now(),
+  cancelled_at    timestamptz,
+  CHECK (check_out > check_in),
+  CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+  CONSTRAINT bookings_listing_id_fkey FOREIGN KEY (listing_id) REFERENCES listings,
+  -- The rule: a confirmed booking can't share a night with another confirmed booking of the same
+  -- listing. Postgres checks it on every INSERT and UPDATE, also when two arrive at once; the
+  -- loser fails with error 23P01 (exclusion_violation). This also indexes availability lookups.
+  CONSTRAINT bookings_no_overlap EXCLUDE USING gist (
+    listing_id WITH =,
+    daterange(check_in, check_out, '[)') WITH &&
+  ) WHERE (status = 'confirmed')
+);
+-- For "my bookings".
+CREATE INDEX bookings_user_id_idx ON bookings (user_id, check_in);
+
+INSERT INTO schema_migrations (id) VALUES ('0003_bookings');
+\endif
+COMMIT;
+
+
+-- --------------------------------------------------------------------------------------------
 -- Template for the next migration: copy everything between the lines, uncomment it, and
 -- change NNNN_short_name in BOTH places.
 -- --------------------------------------------------------------------------------------------

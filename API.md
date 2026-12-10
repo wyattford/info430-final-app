@@ -9,6 +9,7 @@ query and answers with JSON. The browser never talks to the database.
 |---|---|---|---|
 | GET | [`/api/listings?q=`](#get-apilistingsqtext) | no | Search listings by city, neighborhood or country |
 | GET | [`/api/listings/:id`](#get-apilistingsid) | no | Everything about one listing (for the stay page) |
+| GET | [`/api/listings/:id/availability`](#get-apilistingsidavailabilityfromto) | no | Booked nights of a listing, for a calendar |
 | POST | [`/api/auth/register`](#post-apiauthregister) | no | Create an account and sign in |
 | POST | [`/api/auth/login`](#post-apiauthlogin) | no | Sign in |
 | POST | [`/api/auth/logout`](#post-apiauthlogout) | no | Sign out of this browser |
@@ -21,6 +22,10 @@ query and answers with JSON. The browser never talks to the database.
 | GET | [`/api/me/bookmarks`](#get-apimebookmarks) | yes | Your saved stays |
 | PUT | [`/api/me/bookmarks/:listingId`](#put-apimebookmarkslistingid) | yes | Save a stay |
 | DELETE | [`/api/me/bookmarks/:listingId`](#delete-apimebookmarkslistingid) | yes | Remove a saved stay |
+| POST | [`/api/me/bookings`](#post-apimebookings) | yes | Book a stay |
+| GET | [`/api/me/bookings`](#get-apimebookings) | yes | Your bookings, upcoming first |
+| GET | [`/api/me/bookings/:id`](#get-apimebookingsid) | yes | One of your bookings |
+| POST | [`/api/me/bookings/:id/cancel`](#post-apimebookingsidcancel) | yes | Cancel a booking before check-in |
 
 ## Rules for every request
 
@@ -37,8 +42,8 @@ query and answers with JSON. The browser never talks to the database.
   |---|---|
   | 400 | Bad input (the message says what's wrong) |
   | 401 | Not signed in, or a wrong password |
-  | 404 | No such listing, bookmark or route |
-  | 409 | That email already has an account |
+  | 404 | No such listing, bookmark, booking or route |
+  | 409 | A conflict: those dates are already booked, that email already has an account, or the booking can't be cancelled |
   | 415 | Body not sent as JSON |
   | 423 | Account locked after 5 failed sign-ins (for 15 minutes) |
   | 500 | Server or database error; details are in the server terminal |
@@ -46,7 +51,8 @@ query and answers with JSON. The browser never talks to the database.
 - **Ids are strings.** `user_id`, `_id` and other ids are big numbers in the database, so they come back
   as strings (`"4069429"`). Prices and scores are plain numbers. Prices are in the listing's local
   currency (USD in the US, EUR in Porto, and so on); there is no currency field.
-- **Dates** are ISO strings in UTC, like `"2026-12-10T18:03:45.035Z"`.
+- **Dates** are ISO strings in UTC, like `"2026-12-10T18:03:45.035Z"`. Booking and availability
+  dates are plain days instead, `"2027-01-10"`, both when you send them and when they come back.
 
 A sign-in call from the page looks like this:
 
@@ -298,3 +304,120 @@ Errors: `400` id not a number or bad note, `404` no listing with that id.
 
 Removes a stay from your list. Send `{}`. Returns `{ "ok": true }`.
 Errors: `400` id not a number, `404` that stay isn't in your bookmarks.
+
+---
+
+## Bookings
+
+**No double bookings, enforced by the database.** Postgres refuses any confirmed booking that shares
+a night with another confirmed booking of the same listing (the `bookings_no_overlap` constraint in
+migration 0003), even when two people book at the same moment. The loser gets `409`.
+
+A stay covers the nights from `check_in` up to, but not including, `check_out`. So a stay of
+Jan 10 to Jan 13 is 3 nights, and someone else can check in on Jan 13. "Today" is the database
+server's date.
+
+The data has no real calendar: every night is open until someone books it in this app.
+Prices are in the listing's local currency, like `price` everywhere else.
+
+### GET /api/listings/:id/availability?from=&to=
+
+The confirmed bookings that touch the nights from `from` up to `to`, plus the listing's rules for a
+booking. No sign-in needed, and it never says who booked. Both dates are optional: `from` defaults
+to today and `to` to a year after `from`. At most 366 days at a time.
+
+```
+GET /api/listings/2991893/availability?from=2027-01-01&to=2027-04-01
+```
+```json
+{
+  "listing_id": "2991893",
+  "minimum_nights": 2,
+  "maximum_nights": 60,
+  "accommodates": 5,
+  "from": "2027-01-01",
+  "to": "2027-04-01",
+  "booked": [
+    { "check_in": "2027-01-10", "check_out": "2027-01-13" },
+    { "check_in": "2027-01-13", "check_out": "2027-01-15" },
+    { "check_in": "2027-03-01", "check_out": "2027-03-05" }
+  ]
+}
+```
+
+A night is taken if it is on or after some `check_in` and before that booking's `check_out`.
+Errors: `400` bad dates or range too long, `404` no listing with that id.
+
+### POST /api/me/bookings
+
+Send: `{ "listing_id": "2991893", "check_in": "2027-01-10", "check_out": "2027-01-13", "guests": 4 }`
+
+- `guests` is optional (default 1).
+- `check_in` must be today or later, and at most 2 years from today.
+- The number of nights must be within the listing's `minimum_nights` and `maximum_nights`.
+- `guests` must be at most the listing's `accommodates`.
+
+The price is copied from the listing when you book:
+`total_price = nights × (nightly_price + extra_guest_fee × guests over guests_included) + cleaning_fee`.
+
+Returns `201`:
+
+```json
+{
+  "booking": {
+    "_id": "1",
+    "listing_id": "2991893",
+    "check_in": "2027-01-10",
+    "check_out": "2027-01-13",
+    "nights": 3,
+    "guests": 4,
+    "status": "confirmed",
+    "nightly_price": 75,
+    "cleaning_fee": 45,
+    "extra_guest_fee": 12,
+    "total_price": 342,
+    "created_at": "2026-12-10T18:22:13.929Z",
+    "cancelled_at": null,
+    "listing": {
+      "_id": "2991893",
+      "name": "Sunny penthouse with Parking",
+      "photo": "https://a0.muscache.com/im/pictures/63728522/8d16b8fc_original.jpg?aki_policy=large",
+      "room_type": "Entire home/apt",
+      "city": "Barcelona",
+      "neighborhood": "Eixample",
+      "country_code": "ES"
+    }
+  }
+}
+```
+
+(That listing includes 2 guests, so 4 guests is 2 extra: 3 × (75 + 12 × 2) + 45 = 342.)
+
+Errors:
+- `400` with a message saying which rule failed, for example "This place needs a stay of at least
+  2 nights.", "This place sleeps at most 5 guests." or "check_in can't be in the past."
+- `404` no listing with that id.
+- `409` "Those dates are already booked. Pick other dates."
+
+### GET /api/me/bookings
+
+Your bookings. Upcoming and current stays come first (soonest first), then past and cancelled
+ones (newest first). Each one is a booking as above, plus `"upcoming": true` or `false`.
+
+```json
+{ "total": 2, "bookings": [ { "_id": "1", "check_in": "2027-01-10", "...": "...", "upcoming": true } ] }
+```
+
+### GET /api/me/bookings/:id
+
+One of your bookings: `{ "booking": { ... } }`. Someone else's booking is a `404`, the same as a
+missing one.
+
+### POST /api/me/bookings/:id/cancel
+
+Cancels a confirmed booking whose check-in is after today. Send `{}`. Returns
+`{ "booking": { ... } }` with `"status": "cancelled"` and `cancelled_at` set. The nights are free to
+book again; the booking stays in your list.
+
+Errors: `404` no booking with that id (or not yours), `409` already cancelled, or check-in is
+today or past.
