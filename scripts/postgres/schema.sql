@@ -124,6 +124,7 @@ CREATE TABLE reviews (
 -- Indexes for the joins and filters the app is likely to use (primary keys are indexed already).
 CREATE INDEX listings_host_id_idx           ON listings (host_id);
 CREATE INDEX listings_market_idx            ON listings (market);
-CREATE INDEX listing_amenities_amenity_idx  ON listing_amenities (amenity_id);
+CREATE INDEX listing_amenities_amenity_listing_idx ON listing_amenities (amenity_id, listing_id);
+CREATE INDEX listings_country_capacity_idx         ON listings (country, accommodates, beds);
 CREATE INDEX reviews_listing_id_idx         ON reviews (listing_id);
 CREATE INDEX reviews_reviewer_id_idx        ON reviews (reviewer_id);
