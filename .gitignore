@@ -1,2 +1,8 @@
 node_modules/
 .env
+
+# Local prompt log, kept out of the repo
+PROMPTS.md
+
+# macOS Finder files, in any folder
+.DS_Store
