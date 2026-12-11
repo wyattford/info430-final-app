@@ -6,3 +6,7 @@ PROMPTS.md
 
 # macOS Finder files, in any folder
 .DS_Store
+
+# The built website (npm run build makes it)
+web/build/
+web/.svelte-kit/

@@ -6,7 +6,10 @@
   "main": "server.js",
   "scripts": {
     "check": "node scripts/check.js",
-    "start": "node server.js"
+    "postinstall": "npm --prefix web install",
+    "build": "npm --prefix web run build",
+    "start": "npm run build && node server.js",
+    "dev": "node --watch server.js & npm --prefix web run dev"
   },
   "dependencies": {
     "argon2": "^0.45.2",

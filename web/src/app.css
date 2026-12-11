@@ -1,0 +1,3 @@
+/* Tailwind plus the Pocket ID theme: colors, fonts and the components' styles. */
+@import 'tailwindcss';
+@import '@pocket-id/ui/styles.css';

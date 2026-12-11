@@ -1,8 +1,9 @@
-// The server: serves the page in public/ and answers /api/... requests by querying PostgreSQL.
+// The server: serves the website built from web/src/ and answers /api/... requests by querying PostgreSQL.
 // The browser never talks to the database directly.
 // The database is the airbnb listings converted to tables (see scripts/postgres/schema.sql),
 // plus the app's own tables (see scripts/postgres/migrations.sql).
 require('dotenv').config();
+const path = require('path');
 const express = require('express');
 const { pool } = require('./db');
 const auth = require('./auth');
@@ -15,7 +16,6 @@ const messageRoutes = require('./routes/messages');
 
 const app = express();
 app.use(express.json({ limit: '10kb' }));
-app.use(express.static('public'));
 
 // Requests that change something must send JSON. A form on another website can't send JSON
 // to us, so together with the SameSite cookie this blocks cross-site requests made in a user's name.
@@ -35,6 +35,14 @@ app.use('/api', messageRoutes);
 
 // Unknown /api routes get JSON, not Express's HTML page.
 app.use('/api', (req, res) => res.status(404).json({ error: 'No such API route.' }));
+
+// The website: the Svelte pages in web/src/, built into web/build/ by `npm run build`. Every other
+// address (/stays/123, /inbox, ...) gets build/200.html, and the browser shows the right page.
+const SITE = path.join(__dirname, 'web', 'build');
+app.use(express.static(SITE));
+app.get('*', (req, res) => res.sendFile('200.html', { root: SITE }, err => {
+  if (err) res.status(500).send('The website has not been built yet. Run: npm run build');
+}));
 
 // One place for unexpected errors: log the details here, send the browser a plain message.
 app.use((err, req, res, next) => {

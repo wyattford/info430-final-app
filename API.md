@@ -1,7 +1,7 @@
 # API reference
 
-Every endpoint the server offers. The page in `public/` calls these with `fetch`; the server runs the
-query and answers with JSON. The browser never talks to the database.
+Every endpoint the server offers. The website in `web/src/` calls these with `fetch` (through
+`web/src/lib/api.js`); the server runs the query and answers with JSON. The browser never talks to the database.
 
 **Keep this file up to date:** when a route is added or changed, change it here in the same commit.
 
