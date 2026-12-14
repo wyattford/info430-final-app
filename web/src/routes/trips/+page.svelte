@@ -13,6 +13,7 @@
   import { currencyFor } from '#lib/currency.js';
   import { money, plural, longDate } from '#lib/format.js';
   import CompassIcon from '~icons/solar/compass-linear';
+  import ChatIcon from '~icons/solar/chat-round-dots-linear';
 
   let bookings = $state(null);   // null while loading
   let error = $state('');
@@ -34,7 +35,9 @@
 <svelte:head><title>Your trips</title></svelte:head>
 
 {#snippet row(b)}
-  <a href="/trips/{b._id}" class="border-border hover:bg-fill-selected flex gap-4 rounded-xl border p-3 transition-colors">
+  <!-- The Message button sits on top of the row's link (a button can't go inside a link). -->
+  <div class="relative">
+  <a href="/trips/{b._id}" class="border-border hover:bg-fill-selected flex gap-4 rounded-xl border p-3 pb-12 transition-colors sm:pb-3">
     <Photo src={b.listing.photo} seed={b.listing._id} label={b.listing.city} class="aspect-[4/3] w-32 shrink-0 rounded-lg sm:w-44" />
     <div class="flex min-w-0 flex-1 flex-col gap-1">
       <div class="flex items-start justify-between gap-3">
@@ -48,6 +51,8 @@
       </p>
     </div>
   </a>
+  <Button href="/inbox/{b._id}" variant="outline" size="sm" class="absolute right-3 bottom-3"><ChatIcon /> Message</Button>
+  </div>
 {/snippet}
 
 <main class="mx-auto max-w-3xl px-5 pb-16">

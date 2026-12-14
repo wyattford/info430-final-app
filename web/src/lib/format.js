@@ -19,6 +19,18 @@ export function longDate(value) {
   return date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+// when('2026-12-10T19:24:02Z') -> "7:24 PM" if that is today, otherwise "Dec 10" (or "Dec 10, 2025").
+export function when(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  const now = new Date();
+  if (date.toDateString() === now.toDateString()) {
+    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  const sameYear = date.getFullYear() === now.getFullYear();
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
 // monthYear('2019-02-25T08:00:00.000Z') -> "February 2019"
 export function monthYear(value) {
   return value ? new Date(value).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '';

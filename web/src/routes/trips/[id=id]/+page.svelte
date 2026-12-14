@@ -16,6 +16,7 @@
   import { currencyFor } from '#lib/currency.js';
   import { money, plural, longDate } from '#lib/format.js';
   import BackIcon from '~icons/solar/alt-arrow-left-linear';
+  import ChatIcon from '~icons/solar/chat-round-dots-linear';
 
   const id = $derived(page.params.id);
   let booking = $state(null);
@@ -99,9 +100,11 @@
       <p class="text-heading flex justify-between"><span>Total</span><span>{money(b.total_price, currency)}</span></p>
     </div>
 
-    {#if canCancel}
-      <div class="mt-8"><Button variant="outline" onclick={() => (confirmOpen = true)}>Cancel booking</Button></div>
-    {/if}
+    <!-- The message thread with the host lives in the inbox, under this booking's id. -->
+    <div class="mt-8 flex flex-wrap gap-3">
+      <Button href="/inbox/{b._id}"><ChatIcon /> Message the host</Button>
+      {#if canCancel}<Button variant="outline" onclick={() => (confirmOpen = true)}>Cancel booking</Button>{/if}
+    </div>
   {/if}
 </main>
 
