@@ -2,7 +2,7 @@
 
 **A hub of listings for your next stay. Quick, easy, and reliable.**
 
-A Postgres backed Svelte application with efficient indexing and protection for over-booking. Tave
+A Postgres backed Svelte application with efficient indexing and protection for over-booking.
 
 [Watch the demo video here](https://www.youtube.com/watch?v=jR6FEk2PBmY&feature=youtu.be).
 
